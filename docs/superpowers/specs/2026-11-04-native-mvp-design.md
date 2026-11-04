@@ -1,9 +1,9 @@
-# Voxora Windows native MVP
+# FluentSend Windows native MVP
 
-Build a local C# / WPF / .NET 10 desktop foundation at D:\Projects\Voxora_Windows. The user's request is the implementation authorization; routine UI and architecture choices below are builder decisions.
+Build a local C# / WPF / .NET 10 desktop foundation at D:\Projects\FluentSend_Windows. The user's request is the implementation authorization; routine UI and architecture choices below are builder decisions.
 
 ## Experience
-Use Voxora's existing #040814 navy, #5D61FF indigo, #20D4FF cyan, and #9AA8C7 secondary text, verified read-only in the Android color resources. A compact navigation rail leads to Rewrite, Pair account, and Development. The main workspace has generous typography, input and result cards side by side, stacked below 1000 logical pixels. Native window controls, keyboard focus, text selection, scrolling and accessible names remain available.
+Use FluentSend's existing #040814 navy, #5D61FF indigo, #20D4FF cyan, and #9AA8C7 secondary text, verified read-only in the Android color resources. A compact navigation rail leads to Rewrite, Pair account, and Development. The main workspace has generous typography, input and result cards side by side, stacked below 1000 logical pixels. Native window controls, keyboard focus, text selection, scrolling and accessible names remain available.
 
 Start empty with an optional sample. The user enters up to 10,000 UTF-16 code units, chooses Neutral, Professional, Friendly or Concise, and requests a rewrite. Show busy, cancel, success, validation and recoverable error states. Result is read-only but selectable. Copy is explicit; no background clipboard reads or writes. Clear and source/tone changes invalidate old results so stale text cannot be copied as current. Mock errors can be selected in Development for UI verification.
 

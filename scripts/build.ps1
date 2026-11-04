@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $DotNetPath) {
     $installed = Get-Command dotnet -ErrorAction SilentlyContinue
-    $localSdk = Join-Path $env:LOCALAPPDATA 'VoxoraBuildTools\dotnet\dotnet.exe'
+    $localSdk = Join-Path $env:LOCALAPPDATA 'FluentSendBuildTools\dotnet\dotnet.exe'
     if ($installed) { $DotNetPath = $installed.Source }
     elseif (Test-Path -LiteralPath $localSdk) { $DotNetPath = $localSdk }
     else { throw 'Install .NET SDK 10.0.403 or pass -DotNetPath with the path to a compatible dotnet.exe.' }
@@ -21,13 +21,13 @@ function Invoke-DotNet {
 }
 Push-Location $repoRoot
 try {
-    Invoke-DotNet -Arguments @('build', 'Voxora.Windows.slnx', '-c', 'Release', '--verbosity', 'minimal')
-    Invoke-DotNet -Arguments @('test', 'tests/Voxora.Core.Tests/Voxora.Core.Tests.csproj', '-c', 'Release', '--no-build', '--verbosity', 'minimal')
+    Invoke-DotNet -Arguments @('build', 'FluentSend.Windows.slnx', '-c', 'Release', '--verbosity', 'minimal')
+    Invoke-DotNet -Arguments @('test', 'tests/FluentSend.Core.Tests/FluentSend.Core.Tests.csproj', '-c', 'Release', '--no-build', '--verbosity', 'minimal')
     if (-not $SkipDesktopSmoke) {
-        Invoke-DotNet -Arguments @('run', '--project', 'tests/Voxora.Desktop.SmokeTests', '-c', 'Release', '--no-build', '--', 'artifacts/screenshots')
+        Invoke-DotNet -Arguments @('run', '--project', 'tests/FluentSend.Desktop.SmokeTests', '-c', 'Release', '--no-build', '--', 'artifacts/screenshots')
     }
     # Local build only: this command does not deploy, publish, package an installer or contact an application backend.
-    Invoke-DotNet -Arguments @('build', 'src/Voxora.Desktop/Voxora.Desktop.csproj', '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-o', 'artifacts/local-win-x64', '--verbosity', 'minimal')
-    Write-Host "Local executable: $(Join-Path $repoRoot 'artifacts\local-win-x64\Voxora.exe')"
+    Invoke-DotNet -Arguments @('build', 'src/FluentSend.Desktop/FluentSend.Desktop.csproj', '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-o', 'artifacts/local-win-x64', '--verbosity', 'minimal')
+    Write-Host "Local executable: $(Join-Path $repoRoot 'artifacts\local-win-x64\FluentSend.exe')"
 }
 finally { Pop-Location }

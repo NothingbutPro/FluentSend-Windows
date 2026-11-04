@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FluentSend.Core/FluentSend.Core.csproj" />
+    <Project Path="src/FluentSend.Desktop/FluentSend.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FluentSend.Core.Tests/FluentSend.Core.Tests.csproj" />
+    <Project Path="tests/FluentSend.Desktop.SmokeTests/FluentSend.Desktop.SmokeTests.csproj" />
+  </Folder>
+</Solution>

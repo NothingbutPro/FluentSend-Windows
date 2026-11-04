@@ -1,4 +1,4 @@
-# Voxora Windows Native MVP Implementation Plan
+# FluentSend Windows Native MVP Implementation Plan
 
 > Execute inline using superpowers:executing-plans. The user explicitly requested creation, build and test; continue within that scope.
 
@@ -11,7 +11,7 @@
 **Spec:** ../specs/2026-11-04-native-mvp-design.md
 
 ## Global Constraints
-- Work only in D:\Projects\Voxora_Windows; use a local SDK if none is installed.
+- Work only in D:\Projects\FluentSend_Windows; use a local SDK if none is installed.
 - No live rewriting, invented authentication, identifiers, tokens, deployment or remote publish.
 - Clipboard writes only after explicit Copy. No password-field access or automatic selection replacement.
 
@@ -23,14 +23,14 @@
 - Unknown/password/expired/changed cross-app targets must be rejected.
 
 ## Task 1: Core boundaries and state
-Files: src/Voxora.Core/{Rewrite,Authentication,Configuration,Selection,Presentation}/*.cs; tests/Voxora.Core.Tests/*.cs.
+Files: src/FluentSend.Core/{Rewrite,Authentication,Configuration,Selection,Presentation}/*.cs; tests/FluentSend.Core.Tests/*.cs.
 Interfaces: IRewriteService.RewriteAsync(RewriteRequest, CancellationToken), IClipboardService.SetText(string), IAuthenticationService.GetPairingAvailability(), ISelectionBridge with disabled adapter.
 - [x] Write behavior tests for mock rewrite and cancellation, permanently disabled live/auth services, URL validation, selection policy and view-model busy/success/error/copy/invalidation paths.
 - [x] Run tests against placeholder behavior; observe expected failures (35 failed).
 - [x] Implement minimal behavior and run full suite successfully (35 passed).
 
 ## Task 2: WPF workspace
-Files: src/Voxora.Desktop/{App,MainWindow}.xaml and code-behind, Themes/Colors.xaml, Services/*.cs, appsettings.json.
+Files: src/FluentSend.Desktop/{App,MainWindow}.xaml and code-behind, Themes/Colors.xaml, Services/*.cs, appsettings.json.
 Consumes Task 1 interfaces; composes mock and disabled clients only.
 - [x] Add responsive dark editor, tone selection, selectable preview, loading/cancel/status/explicit Copy.
 - [x] Add honest unavailable pairing screen and Development URL/error simulation controls.

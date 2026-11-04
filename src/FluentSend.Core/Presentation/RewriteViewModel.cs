@@ -1,0 +1,157 @@
+using System.ComponentModel;
+using FluentSend.Core.Rewrite;
+
+namespace FluentSend.Core.Presentation;
+
+public interface IClipboardService
+{
+    // A write-only boundary; called exclusively from the user's Copy action.
+    void SetText(string text);
+}
+
+public enum RewriteState { Idle, Loading, Success, Error, Cancelled }
+
+public sealed class RewriteViewModel : INotifyPropertyChanged
+{
+    private readonly IRewriteService _service;
+    private readonly IClipboardService _clipboard;
+    private string _inputText = "";
+    private RewriteTone _selectedTone;
+    private CancellationTokenSource? _pending;
+    private long _revision;
+
+    public RewriteViewModel(IRewriteService service, IClipboardService clipboard)
+    {
+        _service = service;
+        _clipboard = clipboard;
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public IReadOnlyList<RewriteTone> Tones { get; } = Enum.GetValues<RewriteTone>();
+    public string InputText
+    {
+        get => _inputText;
+        set
+        {
+            if (_inputText == value) return;
+            _inputText = value ?? "";
+            Invalidate();
+        }
+    }
+    public RewriteTone SelectedTone
+    {
+        get => _selectedTone;
+        set
+        {
+            if (_selectedTone == value) return;
+            _selectedTone = value;
+            Invalidate();
+        }
+    }
+    public string OutputText { get; private set; } = "";
+    public RewriteState State { get; private set; }
+    public string Message { get; private set; } = "Ready when you are. Your draft stays on this device.";
+    public bool IsBusy => State == RewriteState.Loading;
+    public bool CanRewrite => !IsBusy && !string.IsNullOrWhiteSpace(InputText)
+                              && InputText.Length <= RewriteLimits.MaxInputLength && Enum.IsDefined(SelectedTone);
+    public bool CanCopy => !IsBusy && OutputText.Length > 0;
+    public string CharacterCount => $"{InputText.Length:N0} / 10,000 characters";
+    public string OutputCharacterCount => $"{OutputText.Length:N0} characters";
+    public string ToneDescription => SelectedTone switch
+    {
+        RewriteTone.Professional => "Polished and considered, for work that matters.",
+        RewriteTone.Friendly => "Warm and approachable, with a personal touch.",
+        RewriteTone.Concise => "Fewer words. Keep the point.",
+        _ => "Clear and natural, with your voice intact."
+    };
+
+    public async Task RewriteAsync()
+    {
+        if (IsBusy) return;
+        if (!CanRewrite)
+        {
+            State = RewriteState.Error;
+            Message = "Enter between 1 and 10,000 characters and choose a tone.";
+            Notify();
+            return;
+        }
+        var revision = ++_revision;
+        using var cancellation = new CancellationTokenSource();
+        _pending = cancellation;
+        var request = new RewriteRequest(InputText, SelectedTone);
+        OutputText = "";
+        State = RewriteState.Loading;
+        Message = "Rewriting locally with the mock service…";
+        Notify();
+        try
+        {
+            var result = await _service.RewriteAsync(request, cancellation.Token);
+            if (revision != _revision || cancellation.IsCancellationRequested) return;
+            if (string.IsNullOrWhiteSpace(result.Text)) throw new InvalidOperationException("Empty result.");
+            OutputText = result.Text;
+            State = RewriteState.Success;
+            Message = result.IsMock ? "Mock rewrite ready. Review it before copying." : "Rewrite ready. Review it before copying.";
+        }
+        catch (OperationCanceledException)
+        {
+            if (revision != _revision) return;
+            State = RewriteState.Cancelled;
+            Message = "Rewrite cancelled. Your draft is safe.";
+        }
+        catch (Exception)
+        {
+            if (revision != _revision) return;
+            State = RewriteState.Error;
+            Message = "Rewrite failed. Your draft is safe. If simulating an error, turn it off in Development and try again.";
+        }
+        finally
+        {
+            if (ReferenceEquals(_pending, cancellation)) _pending = null;
+            if (revision == _revision) Notify();
+        }
+    }
+
+    public void Cancel()
+    {
+        if (!IsBusy) return;
+        StopPending();
+        State = RewriteState.Cancelled;
+        Message = "Rewrite cancelled. Your draft is safe.";
+        Notify();
+    }
+    public void Clear()
+    {
+        _inputText = "";
+        Invalidate();
+    }
+    public void Copy()
+    {
+        if (!CanCopy) return;
+        try
+        {
+            _clipboard.SetText(OutputText);
+            Message = "Copied to clipboard.";
+        }
+        catch (Exception)
+        {
+            Message = "The clipboard is busy. Your result is safe; try Copy again.";
+        }
+        Notify();
+    }
+    private void Invalidate()
+    {
+        StopPending();
+        OutputText = "";
+        State = RewriteState.Idle;
+        Message = InputText.Length > RewriteLimits.MaxInputLength
+            ? "Your draft is over 10,000 characters. Shorten it to rewrite."
+            : "Ready when you are. Your draft stays on this device.";
+        Notify();
+    }
+    private void StopPending()
+    {
+        ++_revision;
+        _pending?.Cancel();
+        _pending = null;
+    }
+    private void Notify() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+}
