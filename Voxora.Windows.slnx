@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Voxora.Core/Voxora.Core.csproj" />
+    <Project Path="src/Voxora.Desktop/Voxora.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Voxora.Core.Tests/Voxora.Core.Tests.csproj" />
+    <Project Path="tests/Voxora.Desktop.SmokeTests/Voxora.Desktop.SmokeTests.csproj" />
+  </Folder>
+</Solution>

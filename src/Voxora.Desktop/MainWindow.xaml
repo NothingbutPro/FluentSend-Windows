@@ -1,0 +1,183 @@
+<Window x:Class="Voxora.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Voxora.Core.Presentation;assembly=Voxora.Core"
+        Title="Voxora · Mock workspace" Width="1240" Height="860" MinWidth="760" MinHeight="640"
+        Background="{StaticResource Background}" Foreground="{StaticResource Text}"
+        FontFamily="Segoe UI" WindowStartupLocation="CenterScreen"
+        SizeChanged="Window_SizeChanged" Closing="Window_Closing" SourceInitialized="Window_SourceInitialized"
+        UseLayoutRounding="True">
+    <Window.Icon>
+        <DrawingImage><DrawingImage.Drawing><DrawingGroup>
+            <GeometryDrawing Brush="#5D61FF" Geometry="M 4,0 L 28,0 Q 32,0 32,4 L 32,28 Q 32,32 28,32 L 4,32 Q 0,32 0,28 L 0,4 Q 0,0 4,0" />
+            <GeometryDrawing><GeometryDrawing.Pen><Pen Brush="White" Thickness="3" StartLineCap="Round" EndLineCap="Round" /></GeometryDrawing.Pen>
+                <GeometryDrawing.Geometry><PathGeometry Figures="M8,12 L15,23 L24,9" /></GeometryDrawing.Geometry>
+            </GeometryDrawing>
+        </DrawingGroup></DrawingImage.Drawing></DrawingImage>
+    </Window.Icon>
+    <Grid x:Name="WindowContent" Background="{StaticResource Background}" SizeChanged="Content_SizeChanged">
+        <Grid.ColumnDefinitions><ColumnDefinition x:Name="RailColumn" Width="196" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+        <Border Grid.Column="0" Background="{StaticResource Surface}" BorderBrush="{StaticResource Stroke}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="18,29,18,22">
+                <StackPanel DockPanel.Dock="Top">
+                    <StackPanel Orientation="Horizontal" Margin="6,0,0,48">
+                        <Border Width="35" Height="35" Background="{StaticResource Primary}" CornerRadius="10" Margin="0,0,11,0">
+                            <Path Stroke="White" StrokeThickness="2.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 9,13 L 16,24 L 26,10" />
+                        </Border>
+                        <TextBlock Text="voxora" FontSize="25" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Text="WORKSPACE" Style="{StaticResource Eyebrow}" Margin="13,0,0,15" />
+                    <Button x:Name="RewriteNav" Style="{StaticResource NavButton}" Click="RewriteNav_Click" AutomationProperties.Name="Rewrite workspace">
+                        <StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,12,0"><Path Data="M2,13 L2,18 L7,18 L18,7 L13,2 Z M11,4 L16,9" Stroke="#B9C4DF" StrokeThickness="1.5" /></Viewbox><TextBlock Text="Rewrite" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /></StackPanel>
+                    </Button>
+                    <Button x:Name="PairNav" Style="{StaticResource NavButton}" Click="PairNav_Click" AutomationProperties.Name="Pair account">
+                        <StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,12,0"><Path Data="M6,5 A4,4 0 1 1 14,5 A4,4 0 1 1 6,5 M2,19 C2,10 18,10 18,19" Stroke="#B9C4DF" StrokeThickness="1.5" /></Viewbox><TextBlock Text="Pair account" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /></StackPanel>
+                    </Button>
+                    <Button x:Name="DevelopmentNav" Style="{StaticResource NavButton}" Click="DevelopmentNav_Click" AutomationProperties.Name="Development settings">
+                        <StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,12,0"><Path Data="M1,5 L19,5 M1,15 L19,15 M6,1 L6,9 M14,11 L14,19" Stroke="#B9C4DF" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" /></Viewbox><TextBlock Text="Development" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /></StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom" Margin="9,30,3,0">
+                    <Border Background="#102741" CornerRadius="7" Padding="9,6" HorizontalAlignment="Left" Margin="0,0,0,11"><TextBlock Text="WINDOWS PREVIEW" Foreground="{StaticResource Cyan}" FontSize="9" FontWeight="SemiBold" /></Border>
+                    <TextBlock Text="A little more you." FontSize="12" Foreground="{StaticResource Secondary}" />
+                    <TextBlock Text="v0.1 · Local mock only" FontSize="10" Foreground="#8494B8" Margin="0,6,0,0" />
+                </StackPanel>
+                <Grid />
+            </DockPanel>
+        </Border>
+        <Grid Grid.Column="1">
+            <ScrollViewer x:Name="RewritePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="RewriteContent" Margin="34,30,34,28" MaxWidth="1320">
+                    <Grid Margin="0,0,0,24">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="WRITE WITH INTENTION" Style="{StaticResource Eyebrow}" Foreground="#A8ABFF" />
+                            <TextBlock Text="Your words, refined." FontSize="32" FontWeight="SemiBold" Margin="0,8,0,8" />
+                            <TextBlock Text="Find the right tone. Keep your voice." Style="{StaticResource SecondaryText}" />
+                        </StackPanel>
+                        <Border Grid.Column="1" VerticalAlignment="Top" Background="#1A2454" BorderBrush="#344A82" BorderThickness="1" CornerRadius="8" Padding="11,7" Margin="12,0,0,0">
+                            <TextBlock Text="MOCK MODE" FontSize="10" FontWeight="SemiBold" Foreground="#C3C5FF" />
+                        </Border>
+                    </Grid>
+                    <Border Background="#081D2D" BorderBrush="#153748" BorderThickness="1" CornerRadius="9" Padding="14,11" Margin="0,0,0,23">
+                        <StackPanel Orientation="Horizontal"><Ellipse Width="6" Height="6" Fill="{StaticResource Cyan}" Margin="0,0,10,0" /><TextBlock Text="Local demo. No text is sent to a server." FontSize="12" Foreground="#AFD5E6" TextWrapping="Wrap" /></StackPanel>
+                    </Border>
+                    <Grid Margin="0,0,0,19">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="170" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="TONE" Style="{StaticResource Eyebrow}" Margin="0,0,0,8" />
+                            <ComboBox ItemsSource="{Binding Tones}" SelectedItem="{Binding SelectedTone, Mode=TwoWay}" AutomationProperties.Name="Rewrite tone" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="1" Text="{Binding ToneDescription}" Style="{StaticResource SecondaryText}" VerticalAlignment="Bottom" Margin="20,0,0,10" FontSize="12" />
+                    </Grid>
+                    <Grid x:Name="EditorsGrid">
+                        <Grid.ColumnDefinitions><ColumnDefinition x:Name="EditorLeftColumn" Width="*" /><ColumnDefinition x:Name="EditorGapColumn" Width="18" /><ColumnDefinition x:Name="EditorRightColumn" Width="*" /></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition x:Name="EditorGapRow" Height="0" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                        <Border x:Name="InputCard" Style="{StaticResource Card}" Grid.Column="0" Grid.Row="0">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="53" /><RowDefinition x:Name="InputEditorRow" Height="220" /><RowDefinition Height="41" /></Grid.RowDefinitions>
+                                <Grid Margin="18,0,14,0"><TextBlock Text="Your draft" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Content="Try a sample" Style="{StaticResource QuietButton}" HorizontalAlignment="Right" Click="Sample_Click" FontSize="11" AutomationProperties.Name="Load sample text" /></Grid>
+                                <Grid Grid.Row="1">
+                                    <TextBox x:Name="InputBox" Text="{Binding InputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Your draft" SpellCheck.IsEnabled="False" />
+                                    <TextBlock Text="A message, an email, a thought…&#x0a;Start with your own words." Margin="20,19" Foreground="#8494B8" FontSize="15" LineHeight="26" IsHitTestVisible="False">
+                                        <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding InputText}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                                <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#152545" Margin="17,0"><Grid><TextBlock Text="{Binding CharacterCount}" Foreground="{StaticResource Secondary}" FontSize="10" VerticalAlignment="Center" /><Button Content="Clear" Style="{StaticResource QuietButton}" HorizontalAlignment="Right" FontSize="11" Click="Clear_Click" AutomationProperties.Name="Clear draft" /></Grid></Border>
+                            </Grid>
+                        </Border>
+                        <Border x:Name="OutputCard" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0" BorderBrush="#32386B">
+                            <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="53" /><RowDefinition x:Name="OutputEditorRow" Height="220" /><RowDefinition Height="41" /></Grid.RowDefinitions>
+                                <Grid Margin="18,0"><TextBlock Text="Rewritten text" FontWeight="SemiBold" VerticalAlignment="Center" /><TextBlock Text="MOCK" Foreground="#A8ABFF" FontSize="9" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" /></Grid>
+                                <Grid Grid.Row="1">
+                                    <TextBox Text="{Binding OutputText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Rewritten text preview" />
+                                    <StackPanel VerticalAlignment="Center" Margin="24" IsHitTestVisible="False">
+                                        <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding OutputText}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger><DataTrigger Binding="{Binding IsBusy}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style></StackPanel.Style>
+                                        <TextBlock Text="✧" FontSize="38" Foreground="#8185E8" HorizontalAlignment="Center" Margin="0,0,0,13" />
+                                        <TextBlock Text="A little polish. A lot more you." TextAlignment="Center" FontSize="13" Foreground="#B9C4DF" TextWrapping="Wrap" />
+                                        <TextBlock Text="Your mock rewrite will appear here." TextAlignment="Center" FontSize="11" Foreground="#8494B8" Margin="0,8,0,0" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center" Margin="30" Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}">
+                                        <TextBlock Text="Finding the flow…" HorizontalAlignment="Center" FontSize="15" Margin="0,0,0,14" />
+                                        <ProgressBar IsIndeterminate="True" Height="3" Width="150" Foreground="{StaticResource Primary}" Background="#152545" AutomationProperties.Name="Mock rewrite in progress" />
+                                        <TextBlock Text="Local mock service" HorizontalAlignment="Center" FontSize="11" Foreground="{StaticResource Secondary}" Margin="0,13,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                                <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#152545" Margin="17,0"><Grid><TextBlock Text="{Binding OutputCharacterCount}" Foreground="{StaticResource Secondary}" FontSize="10" VerticalAlignment="Center" /><TextBlock Text="Review before you copy" Foreground="{StaticResource Secondary}" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" /></Grid></Border>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                    <Grid Margin="0,19,0,16">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <Button Content="✦  Rewrite" Style="{StaticResource PrimaryButton}" IsEnabled="{Binding CanRewrite}" Click="Rewrite_Click" AutomationProperties.Name="Rewrite text" />
+                        <Button Grid.Column="1" Content="Cancel" Margin="10,0,0,0" Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}" Click="Cancel_Click" AutomationProperties.Name="Cancel rewrite" />
+                        <Button Grid.Column="3" Content="Copy text" IsEnabled="{Binding CanCopy}" Click="Copy_Click" Padding="20,13" AutomationProperties.Name="Copy rewritten text" />
+                    </Grid>
+                    <Border CornerRadius="8" Padding="12,10" Margin="0,0,0,23">
+                        <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="#0B1529" /><Style.Triggers>
+                            <DataTrigger Binding="{Binding State}" Value="{x:Static vm:RewriteState.Success}"><Setter Property="Background" Value="#0C292D" /></DataTrigger>
+                            <DataTrigger Binding="{Binding State}" Value="{x:Static vm:RewriteState.Error}"><Setter Property="Background" Value="#301B2B" /></DataTrigger>
+                        </Style.Triggers></Style></Border.Style>
+                        <TextBlock Text="{Binding Message}" TextWrapping="Wrap" FontSize="12" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="Rewrite status">
+                            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Secondary}" /><Style.Triggers>
+                                <DataTrigger Binding="{Binding State}" Value="{x:Static vm:RewriteState.Success}"><Setter Property="Foreground" Value="{StaticResource Success}" /></DataTrigger>
+                                <DataTrigger Binding="{Binding State}" Value="{x:Static vm:RewriteState.Error}"><Setter Property="Foreground" Value="{StaticResource Error}" /></DataTrigger>
+                            </Style.Triggers></Style></TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <Border BorderBrush="#192644" BorderThickness="0,1,0,0" Padding="0,18,0,0">
+                        <StackPanel><TextBlock Text="YOUR WORKFLOW, CONNECTED. SOON." Style="{StaticResource Eyebrow}" FontSize="9" /><TextBlock Text="A future shortcut will bring selected text here for review.&#x0a;Cross-app capture and replacement are disabled in this preview." Style="{StaticResource SecondaryText}" FontSize="11" Margin="0,7,0,0" /></StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+            <ScrollViewer x:Name="PairPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="34,33" MaxWidth="900">
+                    <TextBlock Text="ACCOUNT" Style="{StaticResource Eyebrow}" Foreground="#A8ABFF" />
+                    <TextBlock Text="One account.&#x0a;Every place you write." FontSize="34" FontWeight="SemiBold" Margin="0,12,0,13" />
+                    <TextBlock Text="A home for secure Windows pairing, when it's ready." Style="{StaticResource SecondaryText}" Margin="0,0,0,30" />
+                    <Border Style="{StaticResource Card}" Padding="30">
+                        <StackPanel>
+                            <Border Width="164" Height="164" Background="#0B1936" BorderBrush="#344A82" BorderThickness="1" CornerRadius="19" HorizontalAlignment="Left" Margin="0,0,0,26">
+                                <StackPanel VerticalAlignment="Center"><Viewbox Width="34" Height="42" HorizontalAlignment="Center"><Path Data="M5,1 L25,1 Q29,1 29,5 L29,37 Q29,41 25,41 L5,41 Q1,41 1,37 L1,5 Q1,1 5,1 M10,6 L20,6 M12,35 L18,35" Stroke="#8185E8" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" /></Viewbox><TextBlock Text="QR pairing" FontSize="12" HorizontalAlignment="Center" Margin="0,17,0,0" /><TextBlock Text="Not available yet" FontSize="10" Foreground="{StaticResource Secondary}" HorizontalAlignment="Center" Margin="0,5,0,0" /></StackPanel>
+                            </Border>
+                            <TextBlock Text="Not paired" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,12" />
+                            <TextBlock x:Name="PairingReason" Style="{StaticResource SecondaryText}" Margin="0,0,0,17" />
+                            <TextBlock Text="Live rewriting stays disabled. You can explore the local mock workspace without an account." Style="{StaticResource SecondaryText}" Margin="0,0,0,23" />
+                            <WrapPanel><Button Content="Pairing unavailable" IsEnabled="False" Margin="0,0,12,12" /><Button Content="Explore mock workspace →" Click="RewriteNav_Click" Margin="0,0,0,12" /></WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="This placeholder generates no QR code, credentials or device identity." Style="{StaticResource SecondaryText}" FontSize="11" Margin="2,19,0,0" />
+                </StackPanel>
+            </ScrollViewer>
+            <ScrollViewer x:Name="DevelopmentPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="34,33" MaxWidth="900">
+                    <TextBlock Text="DEVELOPMENT" Style="{StaticResource Eyebrow}" Foreground="#A8ABFF" />
+                    <TextBlock Text="A safe place to try things." FontSize="30" FontWeight="SemiBold" Margin="0,12,0,13" TextWrapping="Wrap" />
+                    <TextBlock Text="Local controls for the Windows foundation." Style="{StaticResource SecondaryText}" Margin="0,0,0,28" />
+                    <Border Style="{StaticResource Card}" Padding="24" Margin="0,0,0,18">
+                        <StackPanel>
+                            <TextBlock Text="Mock rewrite service" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <TextBlock Text="A small set of deterministic edits demonstrates the interface. This is not AI rewriting and may leave text unchanged." Style="{StaticResource SecondaryText}" Margin="0,0,0,20" />
+                            <CheckBox x:Name="ErrorSimulation" Content="Simulate rewrite failure" Checked="ErrorSimulation_Changed" Unchecked="ErrorSimulation_Changed" AutomationProperties.Name="Simulate mock rewrite failure" />
+                            <TextBlock Text="The next rewrite will show a recoverable error. Turn this off to return to successful mock rewrites." Style="{StaticResource SecondaryText}" FontSize="12" Margin="23,8,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Padding="24" Margin="0,0,0,18">
+                        <StackPanel>
+                            <TextBlock Text="Development backend" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <TextBlock Text="Configuration only · no network requests" Foreground="{StaticResource Cyan}" FontSize="11" Margin="0,0,0,16" />
+                            <Border Background="#040D20" CornerRadius="8"><TextBox x:Name="BackendUrlBox" IsReadOnly="True" FontSize="13" Padding="12" AutomationProperties.Name="Configured development backend URL" /></Border>
+                            <TextBlock x:Name="ConfigurationMessage" Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
+                            <TextBlock Text="Change DevelopmentBackendUrl in appsettings.json beside the executable, or set VOXORA_DEV_BACKEND_URL, then restart. HTTPS is required except for loopback HTTP. Never put secrets in this URL." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
+                            <TextBlock x:Name="LiveApiStatus" Foreground="#B9BEFF" FontSize="12" Margin="0,18,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Card}" Padding="24">
+                        <StackPanel><TextBlock Text="Cross-app workflow" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10" /><TextBlock x:Name="SelectionStatus" Style="{StaticResource SecondaryText}" /><TextBlock Text="Future flow: explicitly invoke → review → confirm replacement. Unknown or password fields must be rejected before any text is read. The clipboard is never used to capture a selection." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" /></StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</Window>

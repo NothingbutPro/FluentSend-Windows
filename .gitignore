@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+.vs/
+.idea/
+artifacts/
+TestResults/
+.superpowers/
+*.user
+*.suo
+appsettings.Development.local.json
