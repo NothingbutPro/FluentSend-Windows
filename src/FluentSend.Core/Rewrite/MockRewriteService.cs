@@ -40,6 +40,10 @@ public sealed class MockRewriteService(MockRewriteOptions options) : IRewriteSer
         if (text.Length == 0) text = request.Text.Trim();
         text = char.ToUpperInvariant(text[0]) + text[1..];
         if (!".!?…".Contains(text[^1])) text += ".";
+        if (!string.IsNullOrWhiteSpace(request.Language) && !request.Language.Equals("Original", StringComparison.OrdinalIgnoreCase) && !request.Language.Equals("Auto", StringComparison.OrdinalIgnoreCase))
+        {
+            text = $"[{request.Language}] " + text;
+        }
         return new(text, IsMock: true);
     }
 }

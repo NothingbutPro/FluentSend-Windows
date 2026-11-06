@@ -186,7 +186,12 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
             RewriteTone.Concise => "shorten",
             _ => throw new WindowsApiException("Choose a supported tone.")
         };
-        var body = new { raw_text = request.Text, tone, save_history = false, client_request_id = Guid.NewGuid().ToString("D") };
+        var isTranslate = !string.IsNullOrWhiteSpace(request.Language) &&
+                          !request.Language.Equals("Original", StringComparison.OrdinalIgnoreCase) &&
+                          !request.Language.Equals("Auto", StringComparison.OrdinalIgnoreCase);
+        object body = isTranslate
+            ? new { raw_text = request.Text, tone, save_history = false, client_request_id = Guid.NewGuid().ToString("D"), output_language = request.Language!.ToLowerInvariant(), language_mode = "translate" }
+            : new { raw_text = request.Text, tone, save_history = false, client_request_id = Guid.NewGuid().ToString("D") };
         await _gate.WaitAsync(cancellationToken);
         try
         {

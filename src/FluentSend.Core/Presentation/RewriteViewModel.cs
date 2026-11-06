@@ -28,6 +28,29 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
     }
     public event PropertyChangedEventHandler? PropertyChanged;
     public IReadOnlyList<RewriteTone> Tones { get; } = Enum.GetValues<RewriteTone>();
+    public IReadOnlyList<string> Languages { get; } =
+    [
+        "Original",
+        "Spanish",
+        "French",
+        "German",
+        "Japanese",
+        "Chinese",
+        "Hindi",
+        "Portuguese",
+        "Italian"
+    ];
+    private string _selectedLanguage = "Original";
+    public string SelectedLanguage
+    {
+        get => _selectedLanguage;
+        set
+        {
+            if (_selectedLanguage == value) return;
+            _selectedLanguage = string.IsNullOrWhiteSpace(value) ? "Original" : value;
+            Invalidate();
+        }
+    }
     public string InputText
     {
         get => _inputText;
@@ -96,7 +119,7 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
         var revision = ++_revision;
         using var cancellation = new CancellationTokenSource();
         _pending = cancellation;
-        var request = new RewriteRequest(InputText, SelectedTone);
+        var request = new RewriteRequest(InputText, SelectedTone, SelectedLanguage);
         OutputText = "";
         State = RewriteState.Loading;
         Message = IsMockMode ? "Rewriting locally with the mock service…" : "Rewriting with FluentSend…";

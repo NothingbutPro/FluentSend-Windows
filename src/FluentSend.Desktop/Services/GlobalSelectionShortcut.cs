@@ -9,15 +9,21 @@ internal sealed class GlobalSelectionShortcut : IDisposable
     private const int HotkeyId = 0x4653;
     private const int WmHotkey = 0x0312;
     private const uint ModNoRepeat = 0x4000;
+    private const int ErrorHotkeyAlreadyRegistered = 1409;
 
     private readonly nint _owner;
+    private readonly SelectionShortcut _requestedShortcut;
+    private readonly SelectionShortcut? _fallbackShortcut;
     private readonly Action<nint> _invoked;
     private readonly HwndSourceHook _hook;
     private HwndSource? _source;
+    private bool _isPaused;
 
-    public GlobalSelectionShortcut(nint owner, SelectionShortcut shortcut, Action<nint> invoked)
+    public GlobalSelectionShortcut(nint owner, SelectionShortcut requestedShortcut, Action<nint> invoked, SelectionShortcut? fallbackShortcut = null)
     {
         _owner = owner;
+        _requestedShortcut = requestedShortcut;
+        _fallbackShortcut = fallbackShortcut ?? (requestedShortcut.DisplayName != "Ctrl+Shift+F2" ? SelectionShortcut.Parse("Ctrl+Shift+F2") : null);
         _invoked = invoked;
         _hook = OnWindowMessage;
 
@@ -25,24 +31,77 @@ internal sealed class GlobalSelectionShortcut : IDisposable
             return;
 
         source.AddHook(_hook);
-        if (!RegisterHotKey(owner, HotkeyId, shortcut.Modifiers | ModNoRepeat, shortcut.VirtualKey))
+        _source = source;
+        source.Disposed += OnSourceDisposed;
+
+        RegisterCurrent();
+    }
+
+    public bool IsRegistered { get; private set; }
+    public bool HasCollision { get; private set; }
+    public SelectionShortcut? ActiveShortcut { get; private set; }
+    public SelectionShortcut RequestedShortcut => _requestedShortcut;
+
+    public bool IsPaused
+    {
+        get => _isPaused;
+        set
         {
-            source.RemoveHook(_hook);
+            if (_isPaused == value) return;
+            _isPaused = value;
+            if (_isPaused)
+            {
+                Unregister();
+            }
+            else
+            {
+                RegisterCurrent();
+            }
+        }
+    }
+
+    private void RegisterCurrent()
+    {
+        if (_source is null || _owner == 0 || _isPaused) return;
+
+        // Try requested shortcut
+        if (RegisterHotKey(_owner, HotkeyId, _requestedShortcut.Modifiers | ModNoRepeat, _requestedShortcut.VirtualKey))
+        {
+            IsRegistered = true;
+            HasCollision = false;
+            ActiveShortcut = _requestedShortcut;
             return;
         }
 
-        _source = source;
-        source.Disposed += OnSourceDisposed;
+        var error = Marshal.GetLastWin32Error();
+        HasCollision = error == ErrorHotkeyAlreadyRegistered;
+
+        // If collision and fallback available, try fallback
+        if (_fallbackShortcut is not null &&
+            RegisterHotKey(_owner, HotkeyId, _fallbackShortcut.Modifiers | ModNoRepeat, _fallbackShortcut.VirtualKey))
+        {
+            IsRegistered = true;
+            ActiveShortcut = _fallbackShortcut;
+            return;
+        }
+
+        IsRegistered = false;
+        ActiveShortcut = null;
     }
 
-    public bool IsRegistered => _source is not null;
+    private void Unregister()
+    {
+        if (!IsRegistered || _owner == 0) return;
+        UnregisterHotKey(_owner, HotkeyId);
+        IsRegistered = false;
+    }
 
     public void Dispose()
     {
         if (_source is not { } source) return;
         _source = null;
         source.Disposed -= OnSourceDisposed;
-        UnregisterHotKey(_owner, HotkeyId);
+        Unregister();
         source.RemoveHook(_hook);
     }
 
@@ -50,7 +109,7 @@ internal sealed class GlobalSelectionShortcut : IDisposable
 
     private nint OnWindowMessage(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message == WmHotkey && wParam == HotkeyId && IsRegistered)
+        if (message == WmHotkey && wParam == HotkeyId && IsRegistered && !_isPaused)
         {
             var foreground = GetForegroundWindow();
             handled = true;
@@ -60,7 +119,7 @@ internal sealed class GlobalSelectionShortcut : IDisposable
         return 0;
     }
 
-    [DllImport("user32.dll", ExactSpelling = true)]
+    [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool RegisterHotKey(nint hWnd, int id, uint fsModifiers, uint vk);
 

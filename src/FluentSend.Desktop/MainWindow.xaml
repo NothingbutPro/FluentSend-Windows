@@ -545,7 +545,11 @@
                         <StackPanel>
                             <TextBlock Text="Quick rewrite shortcut" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10" />
                             <TextBlock x:Name="SelectionStatus" Style="{StaticResource SecondaryText}" />
-                            <TextBlock Text="Change SelectionShortcut in appsettings.json beside the executable, then restart. Use two modifiers and a letter, number, Space, or supported function key." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
+                            <CheckBox x:Name="PauseShortcutsCheck" Content="Pause global shortcuts" IsChecked="False"
+                                      Checked="PauseShortcuts_Changed" Unchecked="PauseShortcuts_Changed"
+                                      AutomationProperties.Name="Pause global shortcuts" Margin="0,14,0,4" />
+                            <TextBlock Text="Temporarily disable the global selection shortcut without quitting Voxora." Style="{StaticResource SecondaryText}" FontSize="12" Margin="23,0,0,12" />
+                            <TextBlock Text="Change SelectionShortcut in appsettings.json beside the executable, then restart. Use two modifiers and a letter, number, Space, or supported function key." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,0,0,0" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

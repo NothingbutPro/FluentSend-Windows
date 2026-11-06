@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
 using FluentSend.Core.Authentication;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
@@ -72,6 +73,7 @@ public partial class App : Application
 
         if (startInBackground)
         {
+            _ = new WindowInteropHelper(window).EnsureHandle();
             window.WindowState = WindowState.Minimized;
             window.ShowInTaskbar = false;
             window.Hide();

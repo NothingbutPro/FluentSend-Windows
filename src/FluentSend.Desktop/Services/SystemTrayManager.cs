@@ -32,22 +32,31 @@ public sealed class SystemTrayManager : IDisposable
     private readonly Action _onQuickRewrite;
     private readonly Action _onSettings;
     private readonly Action _onExit;
+    private readonly Action? _onTogglePauseShortcuts;
 
     private IntPtr _hIcon = IntPtr.Zero;
     private ContextMenu? _contextMenu;
+    private MenuItem? _pauseShortcutsItem;
     private bool _isCreated;
     private bool _disposed;
 
-    public SystemTrayManager(IntPtr hwnd, Action onOpen, Action onQuickRewrite, Action onSettings, Action onExit)
+    public SystemTrayManager(IntPtr hwnd, Action onOpen, Action onQuickRewrite, Action onSettings, Action onExit, Action? onTogglePauseShortcuts = null)
     {
         _hwnd = hwnd;
         _onOpen = onOpen;
         _onQuickRewrite = onQuickRewrite;
         _onSettings = onSettings;
         _onExit = onExit;
+        _onTogglePauseShortcuts = onTogglePauseShortcuts;
 
         InitializeIcon();
         CreateContextMenu();
+    }
+
+    public void UpdatePauseShortcutsText(bool isPaused)
+    {
+        if (_pauseShortcutsItem is not null)
+            _pauseShortcutsItem.Header = isPaused ? "Resume Shortcuts" : "Pause Shortcuts";
     }
 
     private void InitializeIcon()
@@ -161,6 +170,17 @@ public sealed class SystemTrayManager : IDisposable
         settingsItem.Click += (_, _) => _onSettings();
         _contextMenu.Items.Add(settingsItem);
 
+        if (_onTogglePauseShortcuts is not null)
+        {
+            _contextMenu.Items.Add(new Separator());
+            _pauseShortcutsItem = new MenuItem
+            {
+                Header = "Pause Shortcuts"
+            };
+            _pauseShortcutsItem.Click += (_, _) => _onTogglePauseShortcuts();
+            _contextMenu.Items.Add(_pauseShortcutsItem);
+        }
+
         _contextMenu.Items.Add(new Separator());
 
         var exitItem = new MenuItem
@@ -267,6 +287,5 @@ public sealed class SystemTrayManager : IDisposable
     private static extern bool GetCursorPos(out PointApi lpPoint);
 
     [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 }

@@ -202,10 +202,25 @@ internal static class Program
         // Verify Background & Startup settings controls
         Click(Named<Button>(window, "Development settings"));
         await Drain();
-        var startupCheck = (CheckBox)window.FindName("StartupCheck");
-        var minimizeToTrayCheck = (CheckBox)window.FindName("MinimizeToTrayCheck");
-        Check(startupCheck is not null && !startupCheck.IsChecked!.Value, "Windows startup is disabled by default");
-        Check(minimizeToTrayCheck is not null && minimizeToTrayCheck.IsChecked!.Value, "Minimize to tray is enabled by default");
+        var startupCheck = (CheckBox)window.FindName("StartupCheck")!;
+        var minimizeToTrayCheck = (CheckBox)window.FindName("MinimizeToTrayCheck")!;
+        var pauseCheck = (CheckBox)window.FindName("PauseShortcutsCheck")!;
+        var selectionStatus = (TextBlock)window.FindName("SelectionStatus")!;
+        ArgumentNullException.ThrowIfNull(startupCheck);
+        ArgumentNullException.ThrowIfNull(minimizeToTrayCheck);
+        ArgumentNullException.ThrowIfNull(pauseCheck);
+        ArgumentNullException.ThrowIfNull(selectionStatus);
+        Check(!startupCheck.IsChecked!.Value, "Windows startup is disabled by default");
+        Check(minimizeToTrayCheck.IsChecked!.Value, "Minimize to tray is enabled by default");
+        Check(!pauseCheck.IsChecked!.Value, "Global shortcuts are active by default");
+
+        pauseCheck.IsChecked = true;
+        await Drain();
+        Check(selectionStatus.Text.StartsWith("Global shortcut paused", StringComparison.Ordinal) ||
+              selectionStatus.Text.StartsWith("Global shortcut unavailable", StringComparison.Ordinal),
+              "Pausing shortcuts updates the status display");
+        pauseCheck.IsChecked = false;
+        await Drain();
 
         // Verify minimizing hides to tray and RestoreFromTray restores normal window
         window.WindowState = WindowState.Minimized;
@@ -230,14 +245,35 @@ internal static class Program
         Check(model.InputText == "synthetic selected passage" && model.OutputText.Length == 0,
             "Quick rewrite preloads the selection without submitting it");
         Check(!Named<Button>(quick, "Rewrite selection").IsEnabled, "Unpaired quick rewrite blocks live requests");
-        model.SetMode(new MockRewriteService(new() { Delay = TimeSpan.Zero }), true);
+        Render(quick, "15-floating-assistant.png");
+
+        var mockOpts = new MockRewriteOptions { Delay = TimeSpan.FromMilliseconds(250) };
+        model.SetMode(new MockRewriteService(mockOpts), true);
         Check(model.State == RewriteState.Idle && clipboard.Writes.Count == 0, "Switching quick mode leaves the selection and clipboard intact");
-        Click(Named<Button>(quick, "Rewrite selection"));
-        await Until(() => model.State == RewriteState.Success);
+        
+        var rewriteTask = model.RewriteAsync();
+        await Drain();
+        if (model.IsBusy) Render(quick, "16-floating-assistant-rewriting.png");
+        await rewriteTask;
+        Check(model.State == RewriteState.Success, "Rewrite finishes successfully");
+        Render(quick, "17-floating-assistant-result.png");
         Check(clipboard.Writes.Count == 0, "Quick rewrite does not write the clipboard");
         Click(Named<Button>(quick, "Copy reviewed text"));
         Check(clipboard.Writes.SequenceEqual(new[] { model.OutputText }), "Quick Copy writes exactly the reviewed output");
         Render(quick, "12-quick-rewrite-fixture.png");
+
+        // Error state verification
+        model.SetMode(new MockRewriteService(new MockRewriteOptions { Delay = TimeSpan.Zero, SimulateFailure = true }), true);
+        await model.RewriteAsync();
+        Check(model.State == RewriteState.Error, "Floating assistant enters error state on failure");
+        Render(quick, "18-floating-assistant-error.png");
+        model.SetMode(new MockRewriteService(new MockRewriteOptions { Delay = TimeSpan.Zero, SimulateFailure = false }), true);
+
+        model.SelectedLanguage = "Spanish";
+        Click(Named<Button>(quick, "Rewrite selection"));
+        await Until(() => model.State == RewriteState.Success);
+        Check(model.OutputText.Contains("[Spanish]"), "Language selection triggers translated rewrite in mock mode");
+
         Named<TextBox>(quick, "Quick draft").Text = "updated fixture";
         await Drain();
         Check(!Named<Button>(quick, "Paste to replace").IsEnabled, "Editing a quick draft invalidates the previous replacement");

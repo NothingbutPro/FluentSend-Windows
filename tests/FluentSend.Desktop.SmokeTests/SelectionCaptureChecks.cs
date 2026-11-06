@@ -15,6 +15,15 @@ internal static class SelectionCaptureChecks
         if (absent.Status != SelectionCaptureStatus.Unavailable || absent.Text is not null)
             throw new InvalidOperationException("A missing foreground window must not produce a capture.");
 
+        var zeroHwndValidation = WindowsSelectionCapture.ValidateForReplacement(captured);
+        if (zeroHwndValidation.CanReplace)
+            throw new InvalidOperationException("Validation must reject target with 0 window handle.");
+
+        var deadHwndCapture = new SelectionCaptureResult(SelectionCaptureStatus.Captured, "test", (nint)999999, 1234, "nonexistent.exe", "control", DateTimeOffset.UtcNow, null);
+        var deadValidation = WindowsSelectionCapture.ValidateForReplacement(deadHwndCapture);
+        if (deadValidation.CanReplace)
+            throw new InvalidOperationException("Validation must reject non-existent or dead window handle.");
+
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;

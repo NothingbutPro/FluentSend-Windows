@@ -121,6 +121,52 @@ public partial class MainWindow : Window
         WindowsStartupService.SetStartup(StartupCheck.IsChecked == true);
     }
 
+    private void PauseShortcuts_Changed(object sender, RoutedEventArgs e)
+    {
+        SetShortcutsPaused(PauseShortcutsCheck.IsChecked == true);
+    }
+
+    private void SetShortcutsPaused(bool isPaused)
+    {
+        if (PauseShortcutsCheck.IsChecked != isPaused)
+            PauseShortcutsCheck.IsChecked = isPaused;
+
+        if (_hotkey is not null)
+            _hotkey.IsPaused = isPaused;
+
+        _tray?.UpdatePauseShortcutsText(isPaused);
+        UpdateSelectionStatusText();
+    }
+
+    private void UpdateSelectionStatusText()
+    {
+        if (_hotkey is null || _selectionShortcut is null)
+        {
+            SelectionStatus.Text = "Global shortcut unavailable. Use Quick rewrite to open a draft and paste manually.";
+            return;
+        }
+
+        if (_hotkey.IsPaused)
+        {
+            SelectionStatus.Text = $"Global shortcut paused · {_hotkey.ActiveShortcut?.DisplayName ?? _selectionShortcut.DisplayName}";
+            return;
+        }
+
+        if (_hotkey.HasCollision)
+        {
+            SelectionStatus.Text = $"Shortcut conflict on {_hotkey.RequestedShortcut.DisplayName}. Fell back to {_hotkey.ActiveShortcut?.DisplayName}.";
+            return;
+        }
+
+        if (_hotkey.IsRegistered)
+        {
+            SelectionStatus.Text = $"Shortcut active · {_hotkey.ActiveShortcut?.DisplayName}";
+            return;
+        }
+
+        SelectionStatus.Text = $"Could not register {_selectionShortcut.DisplayName}. Use Quick rewrite or configure another shortcut.";
+    }
+
     private void UpdateSessionControls()
     {
         var mockMode = MockMode.IsChecked == true;
@@ -371,14 +417,13 @@ public partial class MainWindow : Window
                 _finishingClose = true;
                 _tray?.Dispose();
                 Application.Current.Shutdown();
-            });
+            },
+            onTogglePauseShortcuts: () => SetShortcutsPaused(_hotkey is not null ? !_hotkey.IsPaused : !(PauseShortcutsCheck.IsChecked == true)));
 
         if (_selectionShortcut is not null)
         {
             _hotkey = new GlobalSelectionShortcut(handle, _selectionShortcut, SelectionShortcutInvoked);
-            SelectionStatus.Text = _hotkey.IsRegistered
-                ? $"Shortcut active · {_selectionShortcut.DisplayName}"
-                : $"Could not register {_selectionShortcut.DisplayName}. Use Quick rewrite or configure another shortcut.";
+            UpdateSelectionStatusText();
         }
         try
         {

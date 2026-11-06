@@ -1,7 +1,7 @@
 namespace FluentSend.Core.Rewrite;
 
 public enum RewriteTone { Neutral, Professional, Friendly, Concise }
-public sealed record RewriteRequest(string Text, RewriteTone Tone);
+public sealed record RewriteRequest(string Text, RewriteTone Tone, string? Language = null);
 public sealed record RewriteResult(string Text, bool IsMock);
 
 public interface IRewriteService
