@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using FluentSend.Core.Presentation;
 using FluentSend.Desktop.Services;
@@ -10,13 +11,16 @@ namespace FluentSend.Desktop;
 
 public partial class QuickRewriteWindow : Window
 {
-    private const string ClipboardHint = "Copy and Paste to replace update the Windows clipboard.";
+    private const string ClipboardHint = "Copy updates the Windows clipboard. Paste to replace verifies the original selection first.";
     private readonly Action _openFullApp;
     private readonly SelectionCaptureResult _selection;
+    private readonly WindowsSelectionCapture _replacement = new();
     private readonly HashSet<Task> _rewrites = [];
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _waitingToClose;
     private bool _canClose;
+    private CancellationTokenSource? _replacementCancellation;
+    private Task<PasteResult>? _pendingReplacement;
 
     internal QuickRewriteWindow(RewriteViewModel model, SelectionCaptureResult selection, Action openFullApp)
     {
@@ -85,60 +89,62 @@ public partial class QuickRewriteWindow : Window
 
     private void Model_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!Model.CanCopy) ClipboardMessage.Text = ClipboardHint;
+        if (!Model.CanCopy)
+        {
+            _replacementCancellation?.Cancel();
+            ClipboardMessage.Text = ClipboardHint;
+        }
     }
 
     private void Copy_Click(object sender, RoutedEventArgs e)
     {
-        if (Model.Copy())
+        if (_pendingReplacement is null && Model.Copy())
             ClipboardMessage.Text = "The preview is on the Windows clipboard.";
     }
 
     private async void Replace_Click(object sender, RoutedEventArgs e)
     {
-        if (!Model.CanCopy) return;
-
-        if (_selection.TargetWindow != 0 && _selection.Status == SelectionCaptureStatus.Captured)
+        if (!Model.CanCopy || _pendingReplacement is not null) return;
+        using var stop = new CancellationTokenSource();
+        _replacementCancellation = stop;
+        var replace = (System.Windows.Controls.Button)sender;
+        replace.SetCurrentValue(IsEnabledProperty, false);
+        try
         {
-            var validation = WindowsSelectionCapture.ValidateForReplacement(_selection);
-            if (validation.CanReplace)
+            _pendingReplacement = _replacement.ReplaceSelectionAsync(_selection, Model.OutputText,
+                new WindowInteropHelper(this).Handle, stop.Token);
+            var result = await _pendingReplacement;
+            if (stop.IsCancellationRequested) return;
+            if (result.Sent)
             {
-                var success = await WindowsSelectionCapture.ReplaceSelectionAsync(_selection, Model.OutputText);
-                if (success)
-                {
-                    ClipboardMessage.Text = $"Replaced selection in {validation.TargetName ?? "application"} and restored previous clipboard.";
-                    return;
-                }
+                ClipboardMessage.Text = result.ClipboardRestored
+                    ? "Paste sent to the verified editor. Previous clipboard restored."
+                    : "Paste sent to the verified editor. Check the current clipboard before using it.";
             }
             else
             {
-                ClipboardMessage.Text = validation.Message;
-                if (Model.Copy())
-                {
-                    ClipboardMessage.Text += " Copied text to clipboard instead.";
-                }
-                return;
+                ClipboardMessage.Text = "Could not safely replace the original selection. Use Copy and paste manually.";
             }
         }
-
-        // Fallback for manual or simulated targets
-        var answer = MessageBox.Show(this,
-            "Copy the reviewed rewrite to the Windows clipboard? Return to the original editor, verify the selection, then paste to replace it.",
-            "Paste to replace", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
-        if (answer == MessageBoxResult.Yes && Model.Copy())
-            ClipboardMessage.Text = "Return to the editor, verify the selected text, then press Ctrl+V to replace it.";
+        finally
+        {
+            _pendingReplacement = null;
+            _replacementCancellation = null;
+            replace.GetBindingExpression(IsEnabledProperty)?.UpdateTarget();
+        }
     }
 
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
         if (_canClose) return;
         Model.Cancel();
-        if (_rewrites.Count == 0) return;
+        _replacementCancellation?.Cancel();
+        if (_rewrites.Count == 0 && _pendingReplacement is null) return;
         e.Cancel = true;
         if (_waitingToClose) return;
         _waitingToClose = true;
         IsEnabled = false;
-        await Task.WhenAll(_rewrites);
+        await Task.WhenAll(_rewrites.Append(_pendingReplacement ?? Task.CompletedTask));
         _canClose = true;
         Close();
     }

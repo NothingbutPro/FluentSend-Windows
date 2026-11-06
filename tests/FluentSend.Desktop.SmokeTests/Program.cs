@@ -249,6 +249,8 @@ internal static class Program
         var quick = new QuickRewriteWindow(model, captured, () => { });
         quick.Show();
         await Drain();
+        var clipboardMessage = (TextBlock)quick.FindName("ClipboardMessage");
+        var clipboardHint = clipboardMessage.Text;
         Check(model.InputText == "synthetic selected passage" && model.OutputText.Length == 0,
             "Quick rewrite preloads the selection without submitting it");
         Check(!Named<Button>(quick, "Rewrite selection").IsEnabled, "Unpaired quick rewrite blocks live requests");
@@ -268,6 +270,9 @@ internal static class Program
         Click(Named<Button>(quick, "Copy reviewed text"));
         Check(clipboard.Writes.SequenceEqual(new[] { model.OutputText }), "Quick Copy writes exactly the reviewed output");
         Render(quick, "12-quick-rewrite-fixture.png");
+        Click(Named<Button>(quick, "Paste to replace"));
+        Check(clipboard.Writes.Count == 1 && clipboardMessage.Text.Contains("Use Copy", StringComparison.Ordinal),
+            "An unverifiable target offers Copy without changing the clipboard");
 
         // Error state verification
         model.SetMode(new MockRewriteService(new MockRewriteOptions { Delay = TimeSpan.Zero, SimulateFailure = true }), true);
@@ -284,7 +289,7 @@ internal static class Program
         Named<TextBox>(quick, "Quick draft").Text = "updated fixture";
         await Drain();
         Check(!Named<Button>(quick, "Paste to replace").IsEnabled, "Editing a quick draft invalidates the previous replacement");
-        Check(((TextBlock)quick.FindName("ClipboardMessage")).Text.StartsWith("Copy and Paste to replace", StringComparison.Ordinal),
+        Check(clipboardMessage.Text == clipboardHint,
             "Editing a quick draft clears the old clipboard handoff message");
         await quick.CloseForShutdownAsync();
 

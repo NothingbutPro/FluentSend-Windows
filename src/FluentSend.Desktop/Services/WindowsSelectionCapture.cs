@@ -19,12 +19,11 @@ internal sealed record SelectionCaptureResult(
     string? TargetProcessName = null,
     string? TargetControlIdentity = null,
     DateTimeOffset CapturedAt = default,
-    Rect? SelectionBounds = null)
+    Rect? SelectionBounds = null,
+    TextPatternRange? SelectionRange = null)
 {
     public override string ToString() => $"{nameof(SelectionCaptureResult)} {{ Status = {Status} }}";
 }
-
-internal sealed record ReplacementValidation(bool CanReplace, string Message, string? TargetName = null);
 
 internal sealed class WindowsSelectionCapture
 {
@@ -34,7 +33,7 @@ internal sealed class WindowsSelectionCapture
     private readonly Func<nint, CancellationToken, SelectionCaptureResult> _capture;
     private int _captureInProgress;
 
-    public WindowsSelectionCapture() : this(Capture)
+    public WindowsSelectionCapture() : this((window, stop) => Capture(window, stop))
     {
     }
 
@@ -43,7 +42,11 @@ internal sealed class WindowsSelectionCapture
         _capture = capture;
     }
 
-    public async Task<SelectionCaptureResult> CaptureAsync(nint foregroundWindow, CancellationToken cancellationToken = default)
+    public Task<SelectionCaptureResult> CaptureAsync(nint foregroundWindow, CancellationToken cancellationToken = default)
+        => RunCaptureAsync(foregroundWindow, _capture, cancellationToken);
+
+    private async Task<SelectionCaptureResult> RunCaptureAsync(nint foregroundWindow,
+        Func<nint, CancellationToken, SelectionCaptureResult> capture, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (foregroundWindow == 0 || Interlocked.CompareExchange(ref _captureInProgress, 1, 0) != 0)
@@ -60,7 +63,7 @@ internal sealed class WindowsSelectionCapture
                 try
                 {
                     if (!workerToken.IsCancellationRequested)
-                        result = _capture(foregroundWindow, workerToken);
+                        result = capture(foregroundWindow, workerToken);
                 }
                 catch (Exception)
                 {
@@ -96,7 +99,8 @@ internal sealed class WindowsSelectionCapture
         }
     }
 
-    private static SelectionCaptureResult Capture(nint foregroundWindow, CancellationToken stop)
+    private static SelectionCaptureResult Capture(nint foregroundWindow, CancellationToken stop,
+        SelectionCaptureResult? original = null)
     {
         if (!IsCurrentWindow(foregroundWindow, stop) || GetWindowThreadProcessId(foregroundWindow, out var processId) == 0 ||
             processId == 0 || processId == Environment.ProcessId)
@@ -126,6 +130,10 @@ internal sealed class WindowsSelectionCapture
         var runtimeId = element.GetRuntimeId();
         if (runtimeId.Length == 0 || !IsCurrentWindow(foregroundWindow, stop))
             return Unavailable;
+        var controlIdentity = string.Join(",", runtimeId);
+        if (original is not null && (original.TargetWindow != foregroundWindow ||
+            original.TargetProcessId != focusedProcessId || original.TargetControlIdentity != controlIdentity))
+            return Unavailable;
 
         var valueReadOnly = Property(element, ValuePattern.IsReadOnlyProperty);
         if (valueReadOnly is true)
@@ -152,7 +160,7 @@ internal sealed class WindowsSelectionCapture
         if (IsTrueOrMixed(rangeReadOnly))
             return new(SelectionCaptureStatus.Protected);
 
-        var target = new SelectionTarget(focusedProcessId, string.Join(",", runtimeId), FieldSafety.PlainText, rangeReadOnly is false);
+        var target = new SelectionTarget(focusedProcessId, controlIdentity, FieldSafety.PlainText, rangeReadOnly is false);
         if (!SelectionSafetyPolicy.MayCapture(target, explicitlyInvoked: true))
             return new(SelectionCaptureStatus.Unsupported);
 
@@ -167,12 +175,17 @@ internal sealed class WindowsSelectionCapture
         if (!IsCurrentFocus(foregroundWindow, runtimeId, stop) || Property(element, AutomationElement.IsPasswordProperty) is not false ||
             !IsCurrentWindow(foregroundWindow, stop))
             return Unavailable;
+        if (original is not null && (original.SelectionRange is not { } anchor || !range.Compare(anchor)))
+            return Unavailable;
 
         var text = range.GetText(RewriteLimits.MaxInputLength + 1);
         if (!IsCurrentFocus(foregroundWindow, runtimeId, stop))
             return Unavailable;
         if (text.Length > RewriteLimits.MaxInputLength)
             return new(SelectionCaptureStatus.TooLong);
+        if (original is not null)
+            return new(SelectionCaptureStatus.Captured, text, foregroundWindow, focusedProcessId,
+                original.TargetProcessName, controlIdentity, SelectionRange: range);
 
         Rect? bounds = null;
         try
@@ -184,117 +197,113 @@ internal sealed class WindowsSelectionCapture
         catch { }
 
         string processName = "";
-        try { processName = Process.GetProcessById(focusedProcessId).ProcessName; } catch { }
-
-        return string.IsNullOrWhiteSpace(text)
-            ? new(SelectionCaptureStatus.NoSelection, null, foregroundWindow, focusedProcessId, processName, string.Join(",", runtimeId), DateTimeOffset.UtcNow, bounds)
-            : new(SelectionCaptureStatus.Captured, text, foregroundWindow, focusedProcessId, processName, string.Join(",", runtimeId), DateTimeOffset.UtcNow, bounds);
-    }
-
-    public static ReplacementValidation ValidateForReplacement(SelectionCaptureResult original)
-    {
-        if (original.Status != SelectionCaptureStatus.Captured || string.IsNullOrEmpty(original.Text))
-            return new(false, "No active selection to replace. Use Copy instead.");
-
-        if (original.TargetWindow == 0 || !IsWindow(original.TargetWindow))
-            return new(false, "Original target window was closed. Use Copy instead.");
-
-        if (GetWindowThreadProcessId(original.TargetWindow, out var processId) == 0 || processId != (uint)original.TargetProcessId)
-            return new(false, "Target window changed processes. Use Copy instead.");
-
-        // Activate target window
-        SetForegroundWindow(original.TargetWindow);
-        Thread.Sleep(50);
-
-        var foreground = GetForegroundWindow();
-        if (foreground != original.TargetWindow && GetAncestor(foreground, RootAncestor) != original.TargetWindow)
-            return new(false, "Could not bring target window to foreground. Use Copy instead.");
-
         try
         {
-            var element = AutomationElement.FocusedElement;
-            if (element is null)
-                return new(false, "Could not verify target editor focus. Use Copy instead.");
-
-            if (Property(element, AutomationElement.IsPasswordProperty) is true)
-                return new(false, "Target field is password-protected. Replacement aborted.");
-
-            if (Property(element, ValuePattern.IsReadOnlyProperty) is true)
-                return new(false, "Target field is read-only. Replacement aborted.");
-
-            if (element.TryGetCurrentPattern(TextPattern.Pattern, out var patternObj) && patternObj is TextPattern textPattern)
-            {
-                var ranges = textPattern.GetSelection();
-                if (ranges == null || ranges.Length == 0)
-                    return new(false, "Selection was lost in the target editor. Use Copy instead.");
-
-                var currentText = ranges[0].GetText(RewriteLimits.MaxInputLength + 1);
-                if (!string.Equals(currentText, original.Text, StringComparison.Ordinal))
-                    return new(false, "Selection changed in target editor. Replacement aborted; use Copy instead.");
-            }
-        }
-        catch
-        {
-            return new(false, "Could not verify target selection. Use Copy instead.");
-        }
-
-        return new(true, $"Ready to replace in {original.TargetProcessName ?? "target app"}.", original.TargetProcessName);
-    }
-
-    public static async Task<bool> ReplaceSelectionAsync(SelectionCaptureResult original, string newText)
-    {
-        var validation = ValidateForReplacement(original);
-        if (!validation.CanReplace) return false;
-
-        System.Windows.IDataObject? backupClipboard = null;
-        try
-        {
-            backupClipboard = System.Windows.Clipboard.GetDataObject();
+            using var process = Process.GetProcessById(focusedProcessId);
+            processName = process.ProcessName;
         }
         catch { }
 
+        TextPatternRange? selectionRange = null;
+        try { selectionRange = range.Clone(); } catch { }
+        if (!IsCurrentFocus(foregroundWindow, runtimeId, stop)) return Unavailable;
+        return string.IsNullOrWhiteSpace(text)
+            ? new(SelectionCaptureStatus.NoSelection)
+            : new(SelectionCaptureStatus.Captured, text, foregroundWindow, focusedProcessId, processName,
+                controlIdentity, DateTimeOffset.UtcNow, bounds, selectionRange);
+    }
+
+    internal static bool HasSameSelection(SelectionCaptureResult original, SelectionCaptureResult current)
+        => original.Status == SelectionCaptureStatus.Captured && current.Status == SelectionCaptureStatus.Captured &&
+            original.TargetWindow != 0 && original.TargetWindow == current.TargetWindow &&
+            original.TargetProcessId > 0 && original.TargetProcessId == current.TargetProcessId &&
+            !string.IsNullOrEmpty(original.TargetControlIdentity) &&
+            original.TargetControlIdentity == current.TargetControlIdentity &&
+            !string.IsNullOrEmpty(original.Text) && string.Equals(original.Text, current.Text, StringComparison.Ordinal);
+
+    internal static bool CanAttemptReplacement(SelectionCaptureResult selection, DateTimeOffset now)
+        => HasSameSelection(selection, selection) && selection.SelectionRange is not null &&
+           now >= selection.CapturedAt && now - selection.CapturedAt <= TimeSpan.FromMinutes(2);
+
+    public async Task<PasteResult> ReplaceSelectionAsync(SelectionCaptureResult original, string newText,
+        nint assistantWindow, CancellationToken stop)
+    {
+        if (stop.IsCancellationRequested || string.IsNullOrWhiteSpace(newText) ||
+            !CanAttemptReplacement(original, DateTimeOffset.UtcNow) ||
+            assistantWindow == 0 || GetForegroundWindow() != assistantWindow ||
+            GetWindowThreadProcessId(original.TargetWindow, out var processId) == 0 ||
+            processId != (uint)original.TargetProcessId || !SetForegroundWindow(original.TargetWindow))
+            return new(false, true);
+
         try
         {
-            System.Windows.Clipboard.SetText(newText);
-            await Task.Delay(40);
-            SendPasteInput();
-            await Task.Delay(120);
+            // Let the editor restore its focused control before querying its provider.
+            await Task.Delay(40, stop);
+            var verified = await RunCaptureAsync(original.TargetWindow,
+                (window, token) => Capture(window, token, original), stop);
+            if (!HasSameSelection(original, verified)) return new(false, true);
 
-            if (backupClipboard is not null)
+            return await ClipboardPaste.RunAsync(newText, async sequence =>
             {
-                try { System.Windows.Clipboard.SetDataObject(backupClipboard, true); } catch { }
-            }
-            return true;
+                var dispatchGate = new object();
+                var mayDispatch = true;
+                var sent = false;
+                try
+                {
+                    await RunCaptureAsync(original.TargetWindow, (window, token) =>
+                    {
+                        var current = Capture(window, token, original);
+                        if (!HasSameSelection(original, current)) return current;
+                        lock (dispatchGate)
+                        {
+                            if (mayDispatch && CanAttemptReplacement(original, DateTimeOffset.UtcNow) &&
+                                !stop.IsCancellationRequested && IsCurrentWindow(window, token) &&
+                                ClipboardPaste.SequenceNumber() == sequence && !PasteKeysAreDown())
+                                sent = SendPasteInput();
+                        }
+                        return current;
+                    }, stop);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                finally
+                {
+                    // A provider that returns after a timeout cannot enqueue a paste.
+                    lock (dispatchGate) mayDispatch = false;
+                }
+                return sent;
+            }, stop);
         }
-        catch
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            return false;
+            return new(false, true);
         }
     }
 
-    private static void SendPasteInput()
+    private static bool PasteKeysAreDown()
+        => IsDown(0x10) || IsDown(0x11) || IsDown(0x12) || IsDown(0x5B) || IsDown(0x5C) || IsDown(0x56);
+
+    private static bool IsDown(int virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+
+    private static bool SendPasteInput()
     {
-        var inputs = new Input[4];
+        var inputs = new[]
+        {
+            KeyInput(0x11, 0), KeyInput(0x56, 0),
+            KeyInput(0x56, 2), KeyInput(0x11, 2)
+        };
+        var sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+        if (sent is > 0 and < 4)
+        {
+            // Release any keys the system accepted before it rejected the rest of the batch.
+            _ = SendInput(2, inputs[2..], Marshal.SizeOf<Input>());
+        }
+        return sent == inputs.Length;
 
-        // Ctrl down
-        inputs[0].Type = 1; // INPUT_KEYBOARD
-        inputs[0].U.Ki.WVk = 0x11; // VK_CONTROL
-
-        // V down
-        inputs[1].Type = 1;
-        inputs[1].U.Ki.WVk = 0x56; // VK_V
-
-        // V up
-        inputs[2].Type = 1;
-        inputs[2].U.Ki.WVk = 0x56;
-        inputs[2].U.Ki.DwFlags = 0x0002; // KEYEVENTF_KEYUP
-
-        // Ctrl up
-        inputs[3].Type = 1;
-        inputs[3].U.Ki.WVk = 0x11;
-        inputs[3].U.Ki.DwFlags = 0x0002; // KEYEVENTF_KEYUP
-
-        SendInput(4, inputs, Marshal.SizeOf<Input>());
+        static Input KeyInput(ushort key, uint flags) => new()
+        {
+            Type = 1,
+            U = new InputUnion { Ki = new KeybdInput { WVk = key, DwFlags = flags } }
+        };
     }
 
     private static bool IsCurrentWindow(nint foregroundWindow, CancellationToken stop)
@@ -372,6 +381,19 @@ internal sealed class WindowsSelectionCapture
     {
         [FieldOffset(0)]
         public KeybdInput Ki;
+        [FieldOffset(0)]
+        public MouseInput Mi; // The native union also includes the larger MOUSEINPUT on x64.
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MouseInput
+    {
+        public int Dx;
+        public int Dy;
+        public uint MouseData;
+        public uint Flags;
+        public uint Time;
+        public nint ExtraInfo;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -392,8 +414,7 @@ internal sealed class WindowsSelectionCapture
     private static extern bool SetForegroundWindow(nint hWnd);
 
     [DllImport("user32.dll", ExactSpelling = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindow(nint hWnd);
+    private static extern short GetAsyncKeyState(int virtualKey);
 
     [DllImport("user32.dll", ExactSpelling = true)]
     private static extern nint GetDesktopWindow();

@@ -15,16 +15,15 @@ internal static class SelectionCaptureChecks
         if (absent.Status != SelectionCaptureStatus.Unavailable || absent.Text is not null)
             throw new InvalidOperationException("A missing foreground window must not produce a capture.");
 
-        var zeroHwndValidation = WindowsSelectionCapture.ValidateForReplacement(captured);
-        if (zeroHwndValidation.CanReplace)
+        if (WindowsSelectionCapture.CanAttemptReplacement(captured, DateTimeOffset.UtcNow))
             throw new InvalidOperationException("Validation must reject target with 0 window handle.");
 
         var deadHwndCapture = new SelectionCaptureResult(SelectionCaptureStatus.Captured, "test", (nint)999999, 1234, "nonexistent.exe", "control", DateTimeOffset.UtcNow, null);
-        var deadValidation = WindowsSelectionCapture.ValidateForReplacement(deadHwndCapture);
-        if (deadValidation.CanReplace)
-            throw new InvalidOperationException("Validation must reject non-existent or dead window handle.");
+        if (WindowsSelectionCapture.CanAttemptReplacement(deadHwndCapture, DateTimeOffset.UtcNow))
+            throw new InvalidOperationException("Validation must reject targets without a captured text range.");
 
-        CheckClipboardRestoration();
+        CheckSelectionIdentity();
+        await CheckClipboardRestorationAsync();
         CheckProtectedFields();
         CheckEdgeCases();
 
@@ -55,28 +54,73 @@ internal static class SelectionCaptureChecks
         }
     }
 
-    private static void CheckClipboardRestoration()
+    private static void CheckSelectionIdentity()
     {
-        var originalData = new System.Windows.DataObject();
-        originalData.SetData(System.Windows.DataFormats.Html, "<b>Rich HTML snippet</b>");
-        originalData.SetData(System.Windows.DataFormats.Text, "Plain text fallback");
-        System.Windows.Clipboard.SetDataObject(originalData, true);
+        var original = new SelectionCaptureResult(SelectionCaptureStatus.Captured, "same words", 12, 34, "fixture", "1,2");
+        if (!WindowsSelectionCapture.HasSameSelection(original, original) ||
+            WindowsSelectionCapture.HasSameSelection(original, original with { TargetControlIdentity = "1,3" }) ||
+            WindowsSelectionCapture.HasSameSelection(original, original with { TargetProcessId = 35 }) ||
+            WindowsSelectionCapture.HasSameSelection(original, original with { TargetWindow = 13 }) ||
+            WindowsSelectionCapture.HasSameSelection(original, original with { Text = "different words" }) ||
+            WindowsSelectionCapture.HasSameSelection(original, original with { Status = SelectionCaptureStatus.Unsupported }))
+            throw new InvalidOperationException("Replacement requires the original window, process, control and text.");
+    }
 
-        // Attempt replacement with invalid target (should reject and leave clipboard unchanged)
-        var invalidTarget = new SelectionCaptureResult(SelectionCaptureStatus.Captured, "test draft", 0, 0, "app", "ctrl", DateTimeOffset.UtcNow, null);
-        var success = WindowsSelectionCapture.ReplaceSelectionAsync(invalidTarget, "replacement").GetAwaiter().GetResult();
-        if (success) throw new InvalidOperationException("ReplaceSelectionAsync must not succeed with invalid target.");
-
-        var restoredData = System.Windows.Clipboard.GetDataObject();
-        if (restoredData is null || !restoredData.GetDataPresent(System.Windows.DataFormats.Html) ||
-            (string?)restoredData.GetData(System.Windows.DataFormats.Html) != "<b>Rich HTML snippet</b>")
+    private static async Task CheckClipboardRestorationAsync()
+    {
+        var original = ClipboardPaste.Capture()
+            ?? throw new InvalidOperationException("Cannot safely seed the test with the current clipboard formats.");
+        try
         {
-            throw new InvalidOperationException("Clipboard HTML data was lost or corrupted during safe replacement validation.");
+            var fixture = new System.Windows.DataObject();
+            fixture.SetData(System.Windows.DataFormats.Html, "<b>Rich fixture</b>");
+            fixture.SetData(System.Windows.DataFormats.UnicodeText, "Plain fixture");
+            fixture.SetImage(System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96,
+                System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 10, 20, 30, 255 }, 4));
+            System.Windows.Clipboard.SetDataObject(fixture, true);
+            CheckFixture("seeding");
+            if (ClipboardPaste.Capture() is null)
+                throw new InvalidOperationException("Unable to snapshot fixture formats: " +
+                    string.Join(", ", System.Windows.Clipboard.GetDataObject()!.GetFormats(false)));
+
+            var editor = new System.Windows.Controls.TextBox { Text = "before selected after" };
+            editor.Select(7, 8);
+            var result = await ClipboardPaste.RunAsync("replacement", _ =>
+            {
+                editor.Paste();
+                return Task.FromResult(true);
+            }, CancellationToken.None);
+            if (!result.Sent || !result.ClipboardRestored || editor.Text != "before replacement after")
+                throw new InvalidOperationException($"Actual paste failed. Sent={result.Sent}, restored={result.ClipboardRestored}, editor matched={editor.Text == "before replacement after"}.");
+            CheckFixture("successful paste");
+
+            var failure = await ClipboardPaste.RunAsync("replacement",
+                _ => throw new InvalidOperationException("Simulated paste failure."), CancellationToken.None);
+            if (failure.Sent || !failure.ClipboardRestored)
+                throw new InvalidOperationException("Rejected paste must restore the clipboard.");
+            CheckFixture("failed paste");
+
+            var concurrent = await ClipboardPaste.RunAsync("replacement", _ =>
+            {
+                System.Windows.Clipboard.SetText("new clipboard owner fixture");
+                return Task.FromResult(false);
+            }, CancellationToken.None);
+            if (concurrent.ClipboardRestored || System.Windows.Clipboard.GetText() != "new clipboard owner fixture")
+                throw new InvalidOperationException("Clipboard cleanup must preserve a newer clipboard owner.");
         }
-        if (!restoredData.GetDataPresent(System.Windows.DataFormats.Text) ||
-            (string?)restoredData.GetData(System.Windows.DataFormats.Text) != "Plain text fallback")
+        finally
         {
-            throw new InvalidOperationException("Clipboard plain text was lost or corrupted during safe replacement validation.");
+            original.Restore();
+        }
+
+        static void CheckFixture(string stage)
+        {
+            var restored = System.Windows.Clipboard.GetDataObject();
+            var html = (string?)restored?.GetData(System.Windows.DataFormats.Html) == "<b>Rich fixture</b>";
+            var text = (string?)restored?.GetData(System.Windows.DataFormats.UnicodeText) == "Plain fixture";
+            var bitmap = System.Windows.Clipboard.ContainsImage();
+            if (!html || !text || !bitmap)
+                throw new InvalidOperationException($"Clipboard fixture mismatch after {stage}. HTML={html}, Unicode={text}, bitmap={bitmap}.");
         }
     }
 
@@ -86,8 +130,7 @@ internal static class SelectionCaptureChecks
         if (protectedCapture.Text != null)
             throw new InvalidOperationException("Protected field capture must never expose text.");
 
-        var validation = WindowsSelectionCapture.ValidateForReplacement(protectedCapture);
-        if (validation.CanReplace)
+        if (WindowsSelectionCapture.CanAttemptReplacement(protectedCapture, DateTimeOffset.UtcNow))
             throw new InvalidOperationException("Protected fields must never be validated for replacement.");
     }
 
@@ -95,13 +138,8 @@ internal static class SelectionCaptureChecks
     {
         // 1. Empty selection
         var emptyCapture = new SelectionCaptureResult(SelectionCaptureStatus.NoSelection, null);
-        if (WindowsSelectionCapture.ValidateForReplacement(emptyCapture).CanReplace)
+        if (WindowsSelectionCapture.CanAttemptReplacement(emptyCapture, DateTimeOffset.UtcNow))
             throw new InvalidOperationException("Empty selection must not allow replacement.");
 
-        // 2. Changed selection / text mismatch with closed or dead target
-        var changedCapture = new SelectionCaptureResult(SelectionCaptureStatus.Captured, "original text", (nint)1, 9999, "test.exe", "ctrl1", DateTimeOffset.UtcNow, null);
-        var deadResult = WindowsSelectionCapture.ValidateForReplacement(changedCapture);
-        if (deadResult.CanReplace)
-            throw new InvalidOperationException("Closed or dead target must not allow replacement.");
     }
 }
