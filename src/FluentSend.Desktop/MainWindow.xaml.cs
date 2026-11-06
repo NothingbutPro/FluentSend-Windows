@@ -17,6 +17,8 @@ namespace FluentSend.Desktop;
 
 public partial class MainWindow : Window
 {
+    private static readonly int WmShowApp = RegisterWindowMessage("Voxora_ShowApp_SingleInstance");
+
     private readonly RewriteViewModel _model;
     private readonly MockRewriteOptions _mock;
     private readonly IRewriteService _mockService;
@@ -26,6 +28,7 @@ public partial class MainWindow : Window
     private readonly WindowsSelectionCapture _selectionCapture = new();
     private GlobalSelectionShortcut? _hotkey;
     private QuickRewriteWindow? _quickRewrite;
+    private SystemTrayManager? _tray;
     private CancellationTokenSource? _selectionCancellation;
     private bool _selectionClosing;
     private CancellationTokenSource? _pairing;
@@ -35,6 +38,7 @@ public partial class MainWindow : Window
     private bool _finishingClose;
     private bool _waitingToClose;
     private bool _sessionSaved;
+    private bool _minimizeToTray = true;
 
     internal MainWindow(RewriteViewModel model, MockRewriteOptions mock, BackendSettings settings,
         WindowsSessionClient? session, IClipboardService clipboard, SelectionShortcut? selectionShortcut = null,
@@ -50,15 +54,24 @@ public partial class MainWindow : Window
         DataContext = model;
         PairingReason.Text = sessionError ?? (session switch
         {
-            null => "Configure the backend URL in Development before pairing.",
+            null => "Configure the backend URL in Settings before pairing.",
             { HasSession: true } => "This PC is paired. Live rewrites use your account’s shared credits.",
-            _ => "Scan from the signed-in FluentSend app on your primary Android device."
+            _ => "Scan from the signed-in Voxora app on your primary Android device."
         });
         BackendUrlBox.Text = settings.DevelopmentUrl?.AbsoluteUri ?? "Not configured";
         ConfigurationMessage.Text = settings.Error ?? "Pairing and live rewriting use this backend.";
         if (settings.Error is not null) ConfigurationMessage.Foreground = (Brush)FindResource("Error");
         SelectionStatus.Text = "Global shortcut unavailable. Use Quick rewrite to open a draft and paste manually.";
-        Closed += (_, _) => _hotkey?.Dispose();
+
+        StartupCheck.IsChecked = WindowsStartupService.IsStartupEnabled();
+        MinimizeToTrayCheck.IsChecked = _minimizeToTray;
+
+        Closed += (_, _) =>
+        {
+            _hotkey?.Dispose();
+            _tray?.Dispose();
+        };
+
         if (_session is not null)
         {
             _session.StateChanged += UpdateSessionControls;
@@ -67,6 +80,8 @@ public partial class MainWindow : Window
         UpdateSessionControls();
         SelectPage(RewritePage, RewriteNav);
     }
+
+    public RewriteViewModel ViewModel => _model;
 
     private async void Rewrite_Click(object sender, RoutedEventArgs e)
     {
@@ -81,15 +96,30 @@ public partial class MainWindow : Window
     private void Sample_Click(object sender, RoutedEventArgs e)
     {
         _model.InputText = "hey, can you send the updated draft before our meeting? thanks for taking a look.";
+        SelectPage(RewritePage, RewriteNav);
         InputBox.Focus();
     }
+
+    private void HomeNav_Click(object sender, RoutedEventArgs e) => SelectPage(HomePage, HomeNav);
     private void RewriteNav_Click(object sender, RoutedEventArgs e) => SelectPage(RewritePage, RewriteNav);
+    private void VoiceNav_Click(object sender, RoutedEventArgs e) => SelectPage(VoicePage, VoiceNav);
     private void PairNav_Click(object sender, RoutedEventArgs e) => SelectPage(PairPage, PairNav);
     private void DevelopmentNav_Click(object sender, RoutedEventArgs e) => SelectPage(DevelopmentPage, DevelopmentNav);
+
     private void QuickRewrite_Click(object sender, RoutedEventArgs e)
         => OpenQuickRewrite(new(SelectionCaptureStatus.Unsupported));
     private void ErrorSimulation_Changed(object sender, RoutedEventArgs e) => _mock.SimulateFailure = ErrorSimulation.IsChecked == true;
     private void MockMode_Changed(object sender, RoutedEventArgs e) => UpdateSessionControls();
+
+    private void MinimizeToTray_Changed(object sender, RoutedEventArgs e)
+    {
+        _minimizeToTray = MinimizeToTrayCheck.IsChecked == true;
+    }
+
+    private void Startup_Changed(object sender, RoutedEventArgs e)
+    {
+        WindowsStartupService.SetStartup(StartupCheck.IsChecked == true);
+    }
 
     private void UpdateSessionControls()
     {
@@ -204,12 +234,31 @@ public partial class MainWindow : Window
 
     private void SelectPage(ScrollViewer page, Button button)
     {
-        foreach (var view in new[] { RewritePage, PairPage, DevelopmentPage })
+        foreach (var view in new[] { HomePage, RewritePage, VoicePage, PairPage, DevelopmentPage })
             view.Visibility = ReferenceEquals(view, page) ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var item in new[] { RewriteNav, PairNav, DevelopmentNav })
+        foreach (var item in new[] { HomeNav, RewriteNav, VoiceNav, PairNav, DevelopmentNav })
         {
             item.Background = ReferenceEquals(item, button) ? (Brush)FindResource("Interactive") : Brushes.Transparent;
             item.Foreground = (Brush)FindResource(ReferenceEquals(item, button) ? "Text" : "Secondary");
+        }
+    }
+
+    public void RestoreFromTray()
+    {
+        Show();
+        ShowInTaskbar = true;
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+        Focus();
+    }
+
+    private void Window_StateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Minimized && _minimizeToTray)
+        {
+            Hide();
+            ShowInTaskbar = false;
         }
     }
 
@@ -249,7 +298,7 @@ public partial class MainWindow : Window
 
     private void ShowFullWorkspace()
     {
-        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        RestoreFromTray();
         if (MockMode.IsChecked != true && _session?.HasSession != true)
             SelectPage(PairPage, PairNav);
         else
@@ -266,9 +315,10 @@ public partial class MainWindow : Window
         EditorRightColumn.Width = compact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         EditorGapColumn.Width = new GridLength(compact ? 0 : 18);
         EditorGapRow.Height = new GridLength(compact ? 18 : 0);
-        RailColumn.Width = new GridLength(compact ? 180 : 196);
+        RailColumn.Width = new GridLength(compact ? 180 : 210);
         RewriteContent.Margin = compact ? new Thickness(24, 26, 24, 28) : new Thickness(34, 30, 34, 28);
     }
+
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
         if (_finishingClose) return;
@@ -304,6 +354,25 @@ public partial class MainWindow : Window
     private void Window_SourceInitialized(object? sender, EventArgs e)
     {
         var handle = new WindowInteropHelper(this).Handle;
+        var source = HwndSource.FromHwnd(handle);
+        source?.AddHook(WndProc);
+
+        _tray = new SystemTrayManager(
+            handle,
+            onOpen: RestoreFromTray,
+            onQuickRewrite: () => OpenQuickRewrite(new(SelectionCaptureStatus.Unsupported)),
+            onSettings: () =>
+            {
+                RestoreFromTray();
+                SelectPage(DevelopmentPage, DevelopmentNav);
+            },
+            onExit: () =>
+            {
+                _finishingClose = true;
+                _tray?.Dispose();
+                Application.Current.Shutdown();
+            });
+
         if (_selectionShortcut is not null)
         {
             _hotkey = new GlobalSelectionShortcut(handle, _selectionShortcut, SelectionShortcutInvoked);
@@ -320,6 +389,26 @@ public partial class MainWindow : Window
         catch (EntryPointNotFoundException) { }
     }
 
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == SystemTrayManager.WmTrayCallback)
+        {
+            _tray?.HandleTrayMessage(lParam);
+            handled = true;
+            return IntPtr.Zero;
+        }
+        if (msg == WmShowApp)
+        {
+            RestoreFromTray();
+            handled = true;
+            return IntPtr.Zero;
+        }
+        return IntPtr.Zero;
+    }
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegisterWindowMessage(string lpString);
 }

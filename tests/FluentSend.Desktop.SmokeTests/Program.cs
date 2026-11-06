@@ -186,6 +186,35 @@ internal static class Program
         Check(Application.Current.Windows.OfType<QuickRewriteWindow>().Single() == quick &&
             quick.Model.InputText == "quick draft fixture", "Reopening the compact window preserves its draft");
         await quick.CloseForShutdownAsync();
+
+        // Verify Home dashboard navigation and visual layout
+        Click(Named<Button>(window, "Home dashboard"));
+        await Drain();
+        Check(((ScrollViewer)window.FindName("HomePage")).Visibility == Visibility.Visible, "Home dashboard navigation works");
+        Render(window, "13-home-dashboard.png");
+
+        // Verify Voice navigation and visual layout
+        Click(Named<Button>(window, "Voice navigation"));
+        await Drain();
+        Check(((ScrollViewer)window.FindName("VoicePage")).Visibility == Visibility.Visible, "Voice navigation works");
+        Render(window, "14-voice-showcase.png");
+
+        // Verify Background & Startup settings controls
+        Click(Named<Button>(window, "Development settings"));
+        await Drain();
+        var startupCheck = (CheckBox)window.FindName("StartupCheck");
+        var minimizeToTrayCheck = (CheckBox)window.FindName("MinimizeToTrayCheck");
+        Check(startupCheck is not null && !startupCheck.IsChecked!.Value, "Windows startup is disabled by default");
+        Check(minimizeToTrayCheck is not null && minimizeToTrayCheck.IsChecked!.Value, "Minimize to tray is enabled by default");
+
+        // Verify minimizing hides to tray and RestoreFromTray restores normal window
+        window.WindowState = WindowState.Minimized;
+        await Drain();
+        Check(!window.IsVisible, "Minimizing to tray hides the main window from taskbar and view");
+        window.RestoreFromTray();
+        await Drain();
+        Check(window.IsVisible && window.WindowState == WindowState.Normal, "Restoring from tray recovers normal window state");
+
         Check(bindingErrors.Errors.Count == 0, "No WPF binding errors: " + string.Join(" | ", bindingErrors.Errors));
         window.Close();
     }

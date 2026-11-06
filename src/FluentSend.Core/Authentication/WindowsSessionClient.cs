@@ -95,8 +95,21 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
                 while (true)
                 {
                     var timeLeft = expiresAt - _clock.GetUtcNow();
-                    if (timeLeft > TimeSpan.Zero)
-                        await Task.Delay(nextDelay < timeLeft ? nextDelay : timeLeft, _clock, waiting.Token);
+                    if (timeLeft <= TimeSpan.Zero) throw PairingDeadlineReached(connectionLost);
+                    if (nextDelay < timeLeft)
+                    {
+                        await Task.Delay(nextDelay, _clock, waiting.Token);
+                    }
+                    else
+                    {
+                        while (_clock.GetUtcNow() < expiresAt)
+                        {
+                            var rem = expiresAt - _clock.GetUtcNow();
+                            if (rem <= TimeSpan.Zero) break;
+                            await Task.Delay(rem, _clock, waiting.Token);
+                        }
+                        throw PairingDeadlineReached(connectionLost);
+                    }
                     if (_clock.GetUtcNow() >= expiresAt) throw PairingDeadlineReached(connectionLost);
                     PairingStatusResponse response;
                     try

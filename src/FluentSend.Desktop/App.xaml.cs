@@ -1,5 +1,7 @@
 using System.IO;
 using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using FluentSend.Core.Authentication;
 using FluentSend.Core.Presentation;
@@ -10,12 +12,25 @@ namespace FluentSend.Desktop;
 
 public partial class App : Application
 {
+    private const string SingleInstanceMutexName = "Local\\VoxoraWindows_SingleInstance_Mutex";
+    private static readonly int WmShowApp = RegisterWindowMessage("Voxora_ShowApp_SingleInstance");
+
+    private Mutex? _instanceMutex;
     private HttpClient? _http;
     private WindowsCredentialStore? _store;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+
+        _instanceMutex = new Mutex(true, SingleInstanceMutexName, out var isNewInstance);
+        if (!isNewInstance)
+        {
+            PostMessage((IntPtr)0xFFFF, WmShowApp, IntPtr.Zero, IntPtr.Zero);
+            Shutdown();
+            return;
+        }
+
         var (settings, shortcut) = ConfigurationLoader.Load();
         var demo = new MockRewriteOptions();
         var clipboard = new WindowsClipboardService();
@@ -44,17 +59,46 @@ public partial class App : Application
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                sessionError = "The protected Windows session is unavailable. Close other FluentSend windows and try again.";
+                sessionError = "The protected Windows session is unavailable. Close other Voxora windows and try again.";
             }
         }
-        MainWindow = new MainWindow(model, demo, settings, session, clipboard, shortcut, sessionError);
-        MainWindow.Show();
+
+        var window = new MainWindow(model, demo, settings, session, clipboard, shortcut, sessionError);
+        MainWindow = window;
+
+        var startInBackground = e.Args.Any(arg =>
+            arg.Equals("--background", StringComparison.OrdinalIgnoreCase) ||
+            arg.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+
+        if (startInBackground)
+        {
+            window.WindowState = WindowState.Minimized;
+            window.ShowInTaskbar = false;
+            window.Hide();
+        }
+        else
+        {
+            window.Show();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try
+        {
+            _instanceMutex?.ReleaseMutex();
+        }
+        catch (ApplicationException) { }
+        _instanceMutex?.Dispose();
         _http?.Dispose();
         _store?.Dispose();
         base.OnExit(e);
     }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegisterWindowMessage(string lpString);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 }
