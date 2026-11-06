@@ -18,6 +18,12 @@ With FluentSend running, select a passage in an editor and press **Ctrl+Shift+F2
 
 Set `SelectionShortcut` in `appsettings.json` beside the executable to change the shortcut. The full app's **Quick rewrite** button always opens the compact editor without capturing a selection. See the [selection workflow](docs/SELECTION-INTEGRATION.md) for editor and clipboard limits.
 
+## Voice capture
+
+Open **Voice** and hold **Hold to talk** with the mouse or Space. Release to finish. **Start**, **Stop**, and **Cancel** are also available. Voxora uses the Windows default microphone and limits each take to 30 seconds. Leaving the page, deactivating the app, or minimizing cancels the take. If Windows denies access, check **Settings → Privacy & security → Microphone**.
+
+Audio is captured in memory and discarded after each take. **Show a sample transcript after recording** enables a fixed, local preview for testing Copy. Live transcription awaits the authenticated backend contract.
+
 The app keeps drafts, results, pairing secrets and access tokens in memory. It sends live requests with `save_history: false`. Windows DPAPI protects the per-backend refresh credential under the current Windows user, and the client saves each rotated credential before using its new access token. The client does not log credentials or draft/result text. Copy and confirmed Paste to replace write to the clipboard.
 
 ## Build and check

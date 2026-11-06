@@ -52,6 +52,8 @@ public partial class MainWindow : Window
         _selectionShortcut = selectionShortcut;
         InitializeComponent();
         DataContext = model;
+        VoiceCapture.Configure(new WindowsMicrophoneCapture(), clipboard);
+        Deactivated += (_, _) => _ = VoiceCapture.CancelAndDrainAsync();
         PairingReason.Text = sessionError ?? (session switch
         {
             null => "Configure the backend URL in Settings before pairing.",
@@ -301,6 +303,8 @@ public partial class MainWindow : Window
 
     private void Window_StateChanged(object? sender, EventArgs e)
     {
+        if (WindowState == WindowState.Minimized)
+            _ = VoiceCapture.CancelAndDrainAsync();
         if (WindowState == WindowState.Minimized && _minimizeToTray)
         {
             Hide();
@@ -376,7 +380,8 @@ public partial class MainWindow : Window
         _selectionClosing = true;
         _selectionCancellation?.Cancel();
         var closeQuick = _quickRewrite?.CloseForShutdownAsync() ?? Task.CompletedTask;
-        var pending = Task.WhenAll(_rewriteTasks.Append(_pairingTask ?? Task.CompletedTask).Append(closeQuick));
+        var stopVoice = VoiceCapture.CancelAndDrainAsync();
+        var pending = Task.WhenAll(_rewriteTasks.Append(_pairingTask ?? Task.CompletedTask).Append(closeQuick).Append(stopVoice));
         _model.Cancel();
         _pairing?.Cancel();
         if (pending.IsCompleted) return;
@@ -412,8 +417,10 @@ public partial class MainWindow : Window
                 RestoreFromTray();
                 SelectPage(DevelopmentPage, DevelopmentNav);
             },
-            onExit: () =>
+            onExit: async () =>
             {
+                await VoiceCapture.CancelAndDrainAsync();
+                if (_finishingClose) return;
                 _finishingClose = true;
                 _tray?.Dispose();
                 Application.Current.Shutdown();

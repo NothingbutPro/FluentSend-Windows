@@ -197,6 +197,13 @@ internal static class Program
         Click(Named<Button>(window, "Voice navigation"));
         await Drain();
         Check(((ScrollViewer)window.FindName("VoicePage")).Visibility == Visibility.Visible, "Voice navigation works");
+        Check(Named<Button>(window, "Start recording").IsEnabled &&
+              !Named<Button>(window, "Stop recording").IsEnabled &&
+              !Named<Button>(window, "Cancel recording").IsEnabled,
+            "Voice opens with capture idle and requires an explicit Start");
+        Check(Named<TextBox>(window, "Transcript preview").IsReadOnly &&
+              Named<TextBox>(window, "Transcript preview").Text.Length == 0,
+            "Voice opens with an empty, read-only transcript preview");
         Render(window, "14-voice-showcase.png");
 
         // Verify Background & Startup settings controls
