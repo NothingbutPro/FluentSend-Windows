@@ -6,11 +6,13 @@
     <AssemblyName>FluentSend</AssemblyName>
     <RootNamespace>FluentSend.Desktop</RootNamespace>
     <Product>FluentSend</Product>
-    <Description>FluentSend Windows native mock-only MVP</Description>
+    <Description>FluentSend Windows desktop client</Description>
     <Version>0.1.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="QRCoder" Version="1.7.0" />
+    <InternalsVisibleTo Include="FluentSend.Desktop.SmokeTests" />
     <ProjectReference Include="../FluentSend.Core/FluentSend.Core.csproj" />
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

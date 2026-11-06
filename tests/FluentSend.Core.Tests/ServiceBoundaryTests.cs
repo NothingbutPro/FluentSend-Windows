@@ -1,4 +1,3 @@
-using FluentSend.Core.Authentication;
 using FluentSend.Core.Configuration;
 using FluentSend.Core.Rewrite;
 using FluentSend.Core.Selection;
@@ -65,22 +64,6 @@ public sealed class ServiceBoundaryTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => service.RewriteAsync(new("draft", RewriteTone.Neutral)));
         settings.SimulateFailure = false;
         Assert.Equal("Draft.", (await service.RewriteAsync(new("draft", RewriteTone.Neutral))).Text);
-    }
-
-    [Fact]
-    public async Task Live_client_fails_closed_even_for_valid_input()
-    {
-        var client = new DisabledLiveRewriteApiClient();
-        Assert.False(client.IsEnabled);
-        await Assert.ThrowsAsync<NotSupportedException>(() => client.RewriteAsync(new("private text", RewriteTone.Neutral)));
-    }
-
-    [Fact]
-    public void Pairing_is_unavailable_without_contract()
-    {
-        var availability = new UnavailableAuthenticationService().GetPairingAvailability();
-        Assert.False(availability.CanPair);
-        Assert.Contains("contract", availability.Reason, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]

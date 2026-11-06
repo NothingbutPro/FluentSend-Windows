@@ -1,14 +1,18 @@
 # FluentSend Windows
 
-A native C# / WPF / .NET 10 foundation for FluentSend. **All rewriting is a clearly labeled local mock. Live rewriting and account pairing are disabled.**
+A native C# / WPF / .NET 10 client for FluentSend. Live rewriting requires a paired Windows session and uses the linked account's shared credits.
 
 ## Run locally
 
 Open `artifacts/local-win-x64/FluentSend.exe`. Keep that entire folder together: it includes the x64 .NET and WPF runtime, so no separate runtime installation is needed. This is a local build, not an installer or a deployment. The executable is unsigned.
 
-Enter your text or choose **Try a sample**, select a tone, then **Rewrite**. Review the result and choose **Copy text** explicitly. **Development → Simulate rewrite failure** exercises the error state. **Pair account** shows the future pairing screen without generating a QR code or identity.
+1. Configure a backend with Google sign-in and device pairing enabled. Open **Pair account → Start pairing**.
+2. Scan the QR from the Google-linked account on your primary Android device. Compare the six-digit confirmation code before approving. If the QR expires or you cancel, start a new pairing session.
+3. Enter your text or choose **Try a sample**, select a tone, and choose **Rewrite**. Live requests accept up to 4,000 characters. Review the result and choose **Copy text**.
 
-The mock makes a few deterministic whitespace, greeting and phrasing edits; it is not AI and may leave some drafts essentially unchanged. Drafts and results remain in memory only and are discarded on exit. Input/tone changes clear the old result; cancellation discards late responses. The app never reads the clipboard or another application's text. Only Copy writes the clipboard; ordinary text-box copy/paste shortcuts remain user initiated.
+**Development → Use local mock** switches to deterministic offline rewriting without an account or credit usage. The mock accepts up to 10,000 characters. **Simulate rewrite failure** exercises its error state.
+
+The app keeps drafts, results, pairing secrets and access tokens in memory. It sends live requests with `save_history: false`. Windows DPAPI protects the per-backend refresh credential under the current Windows user, and the client saves each rotated credential before using its new access token. The client does not log credentials or draft/result text. Only the explicit Copy action writes to the clipboard.
 
 ## Build and check
 
@@ -36,25 +40,23 @@ The WPF smoke runner owns a native window, exercises actual bindings and routed 
 
 Edit `DevelopmentBackendUrl` in `appsettings.json` **beside the executable**, then restart. Change `src/FluentSend.Desktop/appsettings.json` to change the build default. `FLUENTSEND_DEV_BACKEND_URL` overrides the JSON value. HTTPS is accepted; HTTP is restricted to loopback. Credentials, query parameters and fragments are rejected. Blank means unconfigured. Configuration errors appear in Development and do not disable the mock.
 
-The default `http://localhost:5080` is a configurable local development placeholder; no server at that address is assumed or contacted. There is no enable-live setting. Changing the URL cannot enable a transport.
+The default is `https://fluentsend-backend.onrender.com`. Starting the app does not make a backend request. A saved Windows session is refreshed when needed for a live rewrite. If a status poll loses its connection, Windows retries while the QR is valid. After expiry, start a new pairing session.
 
 ## Code map
 
 | Location | Responsibility |
 | --- | --- |
-| `src/FluentSend.Core/Rewrite` | Rewrite contract, tones, deterministic mock, permanently disabled live API client |
-| `src/FluentSend.Core/Authentication` | Unavailable pairing boundary; no invented authentication or token scheme |
+| `src/FluentSend.Core/Rewrite` | Rewrite contract, tones and deterministic mock |
+| `src/FluentSend.Core/Authentication` | Pairing, Windows session refresh and authenticated rewrite transport |
 | `src/FluentSend.Core/Configuration` | Development URL parsing and validation |
 | `src/FluentSend.Core/Presentation` | Async state, cancellation, generation checks, explicit Copy boundary |
 | `src/FluentSend.Core/Selection` | Disabled cross-app bridge and pure future safety policy |
-| `src/FluentSend.Desktop` | WPF composition, responsive screens, theme, local config, explicit clipboard write adapter |
+| `src/FluentSend.Desktop` | WPF composition, QR rendering, DPAPI credential storage, local config and clipboard write adapter |
 | `tests` | xUnit behavior tests and in-process native WPF integration runner |
-
-The app has no HTTP client, credentials, device identifiers, analytics, text logging, persistence, global keyboard hooks, UI Automation adapter or input injection. The only native interop sets the Windows title-bar color. The palette was verified read-only from FluentSend's Android color resources; Android and Backend code were not changed.
 
 ## Next integration boundaries
 
-See [short handoff](docs/HANDOFF.md) and [selection integration contract](docs/SELECTION-INTEGRATION.md). Secure pairing must be specified and reviewed before adding a live transport, session storage or functional QR flow. Real selection capture and replacement need explicit activation, protected-field detection before text access, immediate target/selection revalidation, and per-editor testing.
+See the [selection integration contract](docs/SELECTION-INTEGRATION.md) for the requirements for future cross-app capture and replacement.
 
 ## Implementation report
 

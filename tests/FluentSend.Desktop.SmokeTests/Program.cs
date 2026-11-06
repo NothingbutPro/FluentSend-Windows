@@ -1,5 +1,9 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -13,6 +17,7 @@ using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
 using FluentSend.Core.Selection;
 using FluentSend.Desktop;
+using FluentSend.Desktop.Services;
 
 namespace FluentSend.Desktop.SmokeTests;
 
@@ -50,23 +55,30 @@ internal static class Program
 
     private static async Task RunAsync()
     {
+        CheckProtectedCredentials();
         var bindingErrors = new BindingErrors();
         PresentationTraceSources.DataBindingSource.Listeners.Add(bindingErrors);
         PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Warning;
         var clipboard = new RecordingClipboard();
         var options = new MockRewriteOptions { Delay = TimeSpan.FromMilliseconds(150) };
-        var model = new RewriteViewModel(new MockRewriteService(options), clipboard);
+        var model = new RewriteViewModel(null, clipboard);
+        using var pairingBackend = new PairingBackend();
+        using var http = new HttpClient(pairingBackend) { BaseAddress = new Uri("https://backend.test") };
+        var session = new WindowsSessionClient(http, new EmptyCredentialStore(), "0.1.0");
         var window = new MainWindow(model, options, BackendSettings.Load("{\"DevelopmentBackendUrl\":\"http://localhost:5080\"}"),
-            new UnavailableAuthenticationService(), new DisabledLiveRewriteApiClient(), new DisabledSelectionBridge());
+            session, new DisabledSelectionBridge());
         window.Show();
         await Drain();
         Console.WriteLine($"Layout: window {window.ActualWidth}x{window.ActualHeight}; content {((FrameworkElement)window.Content).ActualWidth}x{((FrameworkElement)window.Content).ActualHeight}");
         Check(!Named<Button>(window, "Rewrite text").IsEnabled, "Empty draft cannot be rewritten");
         Check(!Named<Button>(window, "Copy rewritten text").IsEnabled, "Empty result cannot be copied");
         Render(window, "01-workspace-empty.png");
-
         Click(Named<Button>(window, "Load sample text"));
         await Drain();
+        Check(!Named<Button>(window, "Rewrite text").IsEnabled, "Live rewrite stays disabled with an unpaired draft");
+        Click(Named<Button>(window, "Development settings"));
+        ((CheckBox)window.FindName("MockMode")).IsChecked = true;
+        Click(Named<Button>(window, "Rewrite workspace"));
         Check(model.InputText.Contains("updated draft", StringComparison.Ordinal), "Sample enters editable input");
         Named<ComboBox>(window, "Rewrite tone").SelectedItem = RewriteTone.Professional;
         Check(model.SelectedTone == RewriteTone.Professional, "Tone binding updates model");
@@ -125,8 +137,33 @@ internal static class Program
         Click(Named<Button>(window, "Pair account"));
         await Drain();
         Check(((ScrollViewer)window.FindName("PairPage")).Visibility == Visibility.Visible, "Pairing navigation works");
-        Check(Descendants<Button>(window).Any(b => Equals(b.Content, "Pairing unavailable") && !b.IsEnabled), "Pairing action stays disabled");
+        var pairStart = (Button)window.FindName("PairStart");
+        var pairCancel = (Button)window.FindName("PairCancel");
+        var pairingQr = (Image)window.FindName("PairingQr");
+        var pairingCode = (TextBlock)window.FindName("PairingCode");
+        Click(pairStart);
+        await Until(() => pairingQr.Source is not null);
+        Check(pairingCode.Text == "012345", "Pairing displays the QR and preserves the leading zero in the confirmation code");
+        Click(pairCancel);
+        await Until(() => pairStart.IsEnabled);
+        Check(pairingQr.Source is null && pairingCode.Text.Length == 0, "Cancelling removes QR and confirmation code");
+        Click(pairStart);
+        await Until(() => pairingQr.Source is not null);
+        await Until(() => pairStart.IsEnabled);
+        Check(pairingQr.Source is null && pairingCode.Text.Length == 0, "Expiry removes QR and confirmation code");
+        Check(pairingBackend.Creates == 2, "Cancellation and expiry leave no polling or exchange requests");
         Render(window, "08-pair-account.png");
+        var pairingReason = (TextBlock)window.FindName("PairingReason");
+        var pairingDiagnostic = (TextBlock)window.FindName("PairingDiagnostic");
+        Click(pairStart);
+        await Until(() => pairingReason.Text.StartsWith("Connection lost", StringComparison.Ordinal));
+        Check(pairingQr.Source is not null, "Transient loss leaves the current QR visible");
+        Check(pairingDiagnostic.Text.Contains("GET /api/v1/pairing/sessions/{id} · HTTP 503 · http_error", StringComparison.Ordinal),
+            "Poll failure displays only redacted endpoint, status and error code");
+        Render(window, "09-pairing-reconnecting-fixture.png");
+        await Until(() => pairStart.IsEnabled);
+        Check(pairingQr.Source is null && pairingReason.Text.StartsWith("Connection lost", StringComparison.Ordinal),
+            "An outage through the deadline clears the QR and preserves the connection-loss explanation");
         Click(Named<Button>(window, "Rewrite workspace"));
         var input = Named<TextBox>(window, "Your draft");
         input.Text = "An edited draft";
@@ -137,6 +174,76 @@ internal static class Program
         Check(clipboard.Writes.Count == 1, "Other workflow actions never write clipboard");
         Check(bindingErrors.Errors.Count == 0, "No WPF binding errors: " + string.Join(" | ", bindingErrors.Errors));
         window.Close();
+    }
+
+    private static void CheckProtectedCredentials()
+    {
+        var directory = Directory.CreateTempSubdirectory("FluentSend-session-");
+        var backend = new Uri("https://backend.test");
+        var credential = new RefreshCredential("win-00000000000000000000000000000001", "refresh-fixture-original");
+        try
+        {
+            using (var store = new WindowsCredentialStore(backend, directory.FullName))
+            {
+                store.Save(credential);
+                var encrypted = File.ReadAllBytes(Directory.GetFiles(directory.FullName, "*.bin").Single());
+                Check(encrypted.AsSpan().IndexOf(Encoding.UTF8.GetBytes(credential.RefreshToken)) < 0,
+                    "The refresh credential is encrypted on disk");
+            }
+            using (var otherBackend = new WindowsCredentialStore(new Uri("https://other.test"), directory.FullName))
+                Check(otherBackend.Load() is null, "Credentials are isolated by backend");
+            using (var reopened = new WindowsCredentialStore(backend, directory.FullName))
+            {
+                Check(reopened.Load() == credential, "DPAPI refresh credential survives reopening the store");
+                var rotated = credential with { RefreshToken = "refresh-fixture-rotated" };
+                reopened.Save(rotated);
+                Check(reopened.Load() == rotated, "Credential rotation replaces the saved refresh credential");
+                reopened.Clear();
+                Check(reopened.Load() is null, "Clearing the credential removes it from disk");
+            }
+        }
+        finally
+        {
+            foreach (var file in directory.EnumerateFiles()) file.Delete();
+            directory.Delete();
+        }
+    }
+
+    private sealed class PairingBackend : HttpMessageHandler
+    {
+        public int Creates { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Creates == 3 && request.Method == HttpMethod.Get)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = JsonContent.Create(new { detail = new { error = "ps_fixture", message = "private fixture draft" } })
+                });
+            Check(request.Method == HttpMethod.Post && request.RequestUri?.AbsolutePath == "/api/v1/pairing/sessions",
+                "Pairing starts with the create route");
+            var id = Guid.NewGuid();
+            Creates++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Created)
+            {
+                Content = JsonContent.Create(new
+                {
+                    pairing_id = id.ToString(),
+                    pairing_secret = "ps_fixture",
+                    qr_payload = $"voxora://pair?v=1&pid={id}&code=pa_fixture",
+                    confirmation_code = "012345",
+                    expires_at = DateTimeOffset.UtcNow.AddSeconds(Creates == 3 ? 4 : 2).ToString("O"),
+                    poll_interval_seconds = Creates == 3 ? 1 : 5
+                })
+            });
+        }
+    }
+
+    private sealed class EmptyCredentialStore : IRefreshCredentialStore
+    {
+        public RefreshCredential? Load() => null;
+        public void Save(RefreshCredential credential) => throw new InvalidOperationException("Unexpected session exchange.");
+        public void Clear() => throw new InvalidOperationException("Unexpected credential removal.");
     }
 
     private static T Named<T>(DependencyObject root, string name) where T : DependencyObject

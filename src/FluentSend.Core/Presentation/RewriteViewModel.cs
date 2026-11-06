@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using FluentSend.Core.Authentication;
 using FluentSend.Core.Rewrite;
 
 namespace FluentSend.Core.Presentation;
@@ -13,14 +14,14 @@ public enum RewriteState { Idle, Loading, Success, Error, Cancelled }
 
 public sealed class RewriteViewModel : INotifyPropertyChanged
 {
-    private readonly IRewriteService _service;
+    private IRewriteService? _service;
     private readonly IClipboardService _clipboard;
     private string _inputText = "";
     private RewriteTone _selectedTone;
     private CancellationTokenSource? _pending;
     private long _revision;
 
-    public RewriteViewModel(IRewriteService service, IClipboardService clipboard)
+    public RewriteViewModel(IRewriteService? service, IClipboardService clipboard)
     {
         _service = service;
         _clipboard = clipboard;
@@ -51,10 +52,15 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
     public RewriteState State { get; private set; }
     public string Message { get; private set; } = "Ready when you are. Your draft stays on this device.";
     public bool IsBusy => State == RewriteState.Loading;
-    public bool CanRewrite => !IsBusy && !string.IsNullOrWhiteSpace(InputText)
-                              && InputText.Length <= RewriteLimits.MaxInputLength && Enum.IsDefined(SelectedTone);
+    public bool IsMockMode { get; private set; } = true;
+    public string ModeLabel => IsMockMode ? "MOCK MODE" : "LIVE MODE";
+    public string ModeDescription => IsMockMode ? "Local demo. No text is sent to a server."
+        : "Live rewrites send your draft to FluentSend and use your account’s shared credits.";
+    private int InputLimit => IsMockMode ? RewriteLimits.MaxInputLength : RewriteLimits.LiveMaxInputLength;
+    public bool CanRewrite => _service is not null && !IsBusy && !string.IsNullOrWhiteSpace(InputText)
+                              && InputText.Length <= InputLimit && Enum.IsDefined(SelectedTone);
     public bool CanCopy => !IsBusy && OutputText.Length > 0;
-    public string CharacterCount => $"{InputText.Length:N0} / 10,000 characters";
+    public string CharacterCount => $"{InputText.Length:N0} / {InputLimit:N0} characters";
     public string OutputCharacterCount => $"{OutputText.Length:N0} characters";
     public string ToneDescription => SelectedTone switch
     {
@@ -64,13 +70,26 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
         _ => "Clear and natural, with your voice intact."
     };
 
+    public void SetMode(IRewriteService? service, bool isMock)
+    {
+        if (_service == service && IsMockMode == isMock) return;
+        var preserveError = IsMockMode == isMock && IsBusy;
+        _service = service;
+        IsMockMode = isMock;
+        if (preserveError)
+            Notify();
+        else
+            Invalidate();
+    }
+
     public async Task RewriteAsync()
     {
         if (IsBusy) return;
-        if (!CanRewrite)
+        if (!CanRewrite || _service is null)
         {
             State = RewriteState.Error;
-            Message = "Enter between 1 and 10,000 characters and choose a tone.";
+            Message = _service is null ? "Pair this PC with your account to use live rewriting."
+                : $"Enter between 1 and {InputLimit:N0} characters and choose a tone.";
             Notify();
             return;
         }
@@ -80,7 +99,7 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
         var request = new RewriteRequest(InputText, SelectedTone);
         OutputText = "";
         State = RewriteState.Loading;
-        Message = "Rewriting locally with the mock service…";
+        Message = IsMockMode ? "Rewriting locally with the mock service…" : "Rewriting with FluentSend…";
         Notify();
         try
         {
@@ -97,11 +116,19 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
             State = RewriteState.Cancelled;
             Message = "Rewrite cancelled. Your draft is safe.";
         }
+        catch (WindowsApiException exception)
+        {
+            if (revision != _revision) return;
+            State = RewriteState.Error;
+            Message = exception.Message;
+        }
         catch (Exception)
         {
             if (revision != _revision) return;
             State = RewriteState.Error;
-            Message = "Rewrite failed. Your draft is safe. If simulating an error, turn it off in Development and try again.";
+            Message = IsMockMode
+                ? "Rewrite failed. Your draft is safe. If simulating an error, turn it off in Development and try again."
+                : "Rewrite failed. Your draft is still here. Try again.";
         }
         finally
         {
@@ -142,9 +169,9 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
         StopPending();
         OutputText = "";
         State = RewriteState.Idle;
-        Message = InputText.Length > RewriteLimits.MaxInputLength
-            ? "Your draft is over 10,000 characters. Shorten it to rewrite."
-            : "Ready when you are. Your draft stays on this device.";
+        Message = _service is null ? "Pair this PC with your account to use live rewriting."
+            : InputText.Length > InputLimit ? $"Your draft is over {InputLimit:N0} characters. Shorten it to rewrite."
+            : "Ready when you are.";
         Notify();
     }
     private void StopPending()

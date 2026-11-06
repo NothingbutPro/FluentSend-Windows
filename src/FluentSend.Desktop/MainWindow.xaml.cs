@@ -1,14 +1,17 @@
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using FluentSend.Core.Authentication;
 using FluentSend.Core.Configuration;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
 using FluentSend.Core.Selection;
+using QRCoder;
 
 namespace FluentSend.Desktop;
 
@@ -16,24 +19,51 @@ public partial class MainWindow : Window
 {
     private readonly RewriteViewModel _model;
     private readonly MockRewriteOptions _mock;
+    private readonly IRewriteService _mockService;
+    private readonly WindowsSessionClient? _session;
+    private CancellationTokenSource? _pairing;
+    private Task? _pairingTask;
+    private readonly HashSet<Task> _rewriteTasks = [];
+    private bool _exchanging;
+    private bool _finishingClose;
+    private bool _waitingToClose;
+    private bool _sessionSaved;
 
     public MainWindow(RewriteViewModel model, MockRewriteOptions mock, BackendSettings settings,
-        IAuthenticationService authentication, ILiveRewriteApiClient liveApi, ISelectionBridge selection)
+        WindowsSessionClient? session, ISelectionBridge selection, string? sessionError = null)
     {
         _model = model;
         _mock = mock;
+        _mockService = new MockRewriteService(mock);
+        _session = session;
         InitializeComponent();
         DataContext = model;
-        PairingReason.Text = authentication.GetPairingAvailability().Reason;
+        PairingReason.Text = sessionError ?? (session switch
+        {
+            null => "Configure the backend URL in Development before pairing.",
+            { HasSession: true } => "This PC is paired. Live rewrites use your account’s shared credits.",
+            _ => "Scan from the signed-in FluentSend app on your primary Android device."
+        });
         BackendUrlBox.Text = settings.DevelopmentUrl?.AbsoluteUri ?? "Not configured";
-        ConfigurationMessage.Text = settings.Error ?? "Loaded for future development integration. Mock rewriting works independently of this URL.";
+        ConfigurationMessage.Text = settings.Error ?? "Pairing and live rewriting use this backend.";
         if (settings.Error is not null) ConfigurationMessage.Foreground = (Brush)FindResource("Error");
-        LiveApiStatus.Text = liveApi.IsEnabled ? "Unexpected live configuration." : "Live API disabled until the secure pairing contract is available.";
         SelectionStatus.Text = selection.IsEnabled ? "Unexpected selection configuration." : "Not enabled. No global hotkey, selection capture or replacement is registered.";
+        if (_session is not null)
+        {
+            _session.StateChanged += UpdateSessionControls;
+            _session.RequestFailed += ShowPairingDiagnostic;
+        }
+        UpdateSessionControls();
         SelectPage(RewritePage, RewriteNav);
     }
 
-    private async void Rewrite_Click(object sender, RoutedEventArgs e) => await _model.RewriteAsync();
+    private async void Rewrite_Click(object sender, RoutedEventArgs e)
+    {
+        var task = _model.RewriteAsync();
+        _rewriteTasks.Add(task);
+        try { await task; }
+        finally { _rewriteTasks.Remove(task); }
+    }
     private void Cancel_Click(object sender, RoutedEventArgs e) => _model.Cancel();
     private void Copy_Click(object sender, RoutedEventArgs e) => _model.Copy();
     private void Clear_Click(object sender, RoutedEventArgs e) { _model.Clear(); InputBox.Focus(); }
@@ -46,6 +76,116 @@ public partial class MainWindow : Window
     private void PairNav_Click(object sender, RoutedEventArgs e) => SelectPage(PairPage, PairNav);
     private void DevelopmentNav_Click(object sender, RoutedEventArgs e) => SelectPage(DevelopmentPage, DevelopmentNav);
     private void ErrorSimulation_Changed(object sender, RoutedEventArgs e) => _mock.SimulateFailure = ErrorSimulation.IsChecked == true;
+    private void MockMode_Changed(object sender, RoutedEventArgs e) => UpdateSessionControls();
+
+    private void UpdateSessionControls()
+    {
+        var mockMode = MockMode.IsChecked == true;
+        var hasSession = _session?.HasSession == true;
+        if (_sessionSaved && !hasSession)
+            PairingReason.Text = "The Windows session expired or was revoked. Start pairing again.";
+        _sessionSaved = hasSession;
+        _model.SetMode(mockMode ? _mockService : hasSession ? _session : null, mockMode);
+        PairStart.IsEnabled = _session is not null && !hasSession && _pairing is null;
+        PairCancel.IsEnabled = !_exchanging && _pairing is { IsCancellationRequested: false };
+        LiveApiStatus.Text = hasSession ? "Windows session saved." : "Pair this PC to use live rewriting.";
+        PairingHeading.Text = hasSession ? "Windows session saved" : "Pair this PC";
+        SharedCredits.Text = _session?.SharedCreditsRemaining is int credits
+            ? $"Shared credits remaining at last request: {credits:N0}" : "";
+    }
+
+    private async void PairStart_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is null || _pairing is not null || _session.HasSession) return;
+        using var cancellation = new CancellationTokenSource();
+        _pairing = cancellation;
+        UpdateSessionControls();
+        PairingDiagnostic.Text = "";
+        _pairingTask = RunPairingAsync(_session, cancellation.Token);
+        await _pairingTask;
+        _pairingTask = null;
+        _pairing = null;
+        _exchanging = false;
+        UpdateSessionControls();
+    }
+
+    private async Task RunPairingAsync(WindowsSessionClient session, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await session.PairAsync(Environment.MachineName, ShowPairing, cancellationToken, ReportPairingProgress);
+            PairingReason.Text = "Paired successfully. Live rewrites use your account’s shared credits.";
+        }
+        catch (OperationCanceledException)
+        {
+            PairingReason.Text = "Pairing cancelled. Start a new session when you’re ready.";
+        }
+        catch (WindowsApiException exception)
+        {
+            PairingReason.Text = exception.Message;
+        }
+        catch (Exception)
+        {
+            PairingReason.Text = "Could not complete pairing. Start a new session and try again.";
+        }
+    }
+
+    private void ReportPairingProgress(PairingProgress progress)
+    {
+        PairingReason.Text = progress switch
+        {
+            PairingProgress.Connecting => "Connecting to backend…",
+            PairingProgress.WaitingForApproval => "Waiting for Android approval. Scan the QR and compare the confirmation codes.",
+            PairingProgress.ConnectionLost => "Connection lost. Reconnecting while this QR is valid…",
+            PairingProgress.Approved => "Approved on Android. Saving this PC’s session…",
+            _ => ""
+        };
+        if (progress == PairingProgress.Approved)
+        {
+            _exchanging = true;
+            UpdateSessionControls();
+        }
+    }
+
+    private void ShowPairingDiagnostic(BackendFailure failure)
+    {
+        if (!failure.EndpointPath.StartsWith("/api/v1/pairing/sessions", StringComparison.Ordinal)) return;
+        var status = failure.HttpStatus is int code ? $"HTTP {code}" : "No HTTP response";
+        PairingDiagnostic.Text = $"Last backend error · {failure.Method} {failure.EndpointPath} · {status} · {failure.ErrorCode} · {failure.ElapsedMilliseconds} ms";
+    }
+
+    private void PairCancel_Click(object sender, RoutedEventArgs e)
+    {
+        if (_exchanging) return;
+        _pairing?.Cancel();
+        ShowPairing(null);
+        UpdateSessionControls();
+    }
+
+    private void ShowPairing(PairingDisplay? display)
+    {
+        if (display is null)
+        {
+            PairingQr.Source = null;
+            PairingCode.Text = "";
+            PairingExpiry.Text = "";
+            QrPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+        using var data = QRCodeGenerator.GenerateQrCode(display.QrPayload, QRCodeGenerator.ECCLevel.M);
+        using var qr = new PngByteQRCode(data);
+        using var stream = new MemoryStream(qr.GetGraphic(6));
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        image.StreamSource = stream;
+        image.EndInit();
+        image.Freeze();
+        PairingQr.Source = image;
+        PairingCode.Text = display.ConfirmationCode;
+        PairingExpiry.Text = $"Expires at {display.ExpiresAt.ToLocalTime():T}";
+        QrPanel.Visibility = Visibility.Visible;
+    }
 
     private void SelectPage(ScrollViewer page, Button button)
     {
@@ -70,7 +210,26 @@ public partial class MainWindow : Window
         RailColumn.Width = new GridLength(compact ? 180 : 196);
         RewriteContent.Margin = compact ? new Thickness(24, 26, 24, 28) : new Thickness(34, 30, 34, 28);
     }
-    private void Window_Closing(object? sender, CancelEventArgs e) => _model.Cancel();
+    private async void Window_Closing(object? sender, CancelEventArgs e)
+    {
+        if (_finishingClose) return;
+        if (_waitingToClose)
+        {
+            e.Cancel = true;
+            return;
+        }
+        var pending = Task.WhenAll(_rewriteTasks.Append(_pairingTask ?? Task.CompletedTask));
+        _model.Cancel();
+        _pairing?.Cancel();
+        if (pending.IsCompleted) return;
+        e.Cancel = true;
+        _waitingToClose = true;
+        IsEnabled = false;
+        ShowPairing(null);
+        await pending;
+        _finishingClose = true;
+        Close();
+    }
 
     private void Content_SizeChanged(object sender, SizeChangedEventArgs e)
     {

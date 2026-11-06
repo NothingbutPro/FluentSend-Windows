@@ -9,11 +9,6 @@ public interface IRewriteService
     Task<RewriteResult> RewriteAsync(RewriteRequest request, CancellationToken cancellationToken = default);
 }
 
-public interface ILiveRewriteApiClient : IRewriteService
-{
-    bool IsEnabled { get; }
-}
-
 // Local demonstration controls. Never part of a backend request.
 public sealed class MockRewriteOptions
 {
@@ -24,4 +19,5 @@ public sealed class MockRewriteOptions
 public static class RewriteLimits
 {
     public const int MaxInputLength = 10_000;
+    public const int LiveMaxInputLength = 4_000;
 }

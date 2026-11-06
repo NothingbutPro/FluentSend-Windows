@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:FluentSend.Core.Presentation;assembly=FluentSend.Core"
-        Title="FluentSend · Mock workspace" Width="1240" Height="860" MinWidth="760" MinHeight="640"
+        Title="FluentSend" Width="1240" Height="860" MinWidth="760" MinHeight="640"
         Background="{StaticResource Background}" Foreground="{StaticResource Text}"
         FontFamily="Segoe UI" WindowStartupLocation="CenterScreen"
         SizeChanged="Window_SizeChanged" Closing="Window_Closing" SourceInitialized="Window_SourceInitialized"
@@ -40,7 +40,7 @@
                 <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom" Margin="9,30,3,0">
                     <Border Background="#102741" CornerRadius="7" Padding="9,6" HorizontalAlignment="Left" Margin="0,0,0,11"><TextBlock Text="WINDOWS PREVIEW" Foreground="{StaticResource Cyan}" FontSize="9" FontWeight="SemiBold" /></Border>
                     <TextBlock Text="A little more you." FontSize="12" Foreground="{StaticResource Secondary}" />
-                    <TextBlock Text="v0.1 · Local mock only" FontSize="10" Foreground="#8494B8" Margin="0,6,0,0" />
+                    <TextBlock Text="v0.1" FontSize="10" Foreground="#8494B8" Margin="0,6,0,0" />
                 </StackPanel>
                 <Grid />
             </DockPanel>
@@ -56,11 +56,11 @@
                             <TextBlock Text="Find the right tone. Keep your voice." Style="{StaticResource SecondaryText}" />
                         </StackPanel>
                         <Border Grid.Column="1" VerticalAlignment="Top" Background="#1A2454" BorderBrush="#344A82" BorderThickness="1" CornerRadius="8" Padding="11,7" Margin="12,0,0,0">
-                            <TextBlock Text="MOCK MODE" FontSize="10" FontWeight="SemiBold" Foreground="#C3C5FF" />
+                            <TextBlock Text="{Binding ModeLabel}" FontSize="10" FontWeight="SemiBold" Foreground="#C3C5FF" />
                         </Border>
                     </Grid>
                     <Border Background="#081D2D" BorderBrush="#153748" BorderThickness="1" CornerRadius="9" Padding="14,11" Margin="0,0,0,23">
-                        <StackPanel Orientation="Horizontal"><Ellipse Width="6" Height="6" Fill="{StaticResource Cyan}" Margin="0,0,10,0" /><TextBlock Text="Local demo. No text is sent to a server." FontSize="12" Foreground="#AFD5E6" TextWrapping="Wrap" /></StackPanel>
+                        <DockPanel><Ellipse DockPanel.Dock="Left" Width="6" Height="6" Fill="{StaticResource Cyan}" Margin="0,0,10,0" /><TextBlock Text="{Binding ModeDescription}" FontSize="12" Foreground="#AFD5E6" TextWrapping="Wrap" /></DockPanel>
                     </Border>
                     <Grid Margin="0,0,0,19">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="170" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -89,19 +89,18 @@
                         <Border x:Name="OutputCard" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0" BorderBrush="#32386B">
                             <Grid>
                                 <Grid.RowDefinitions><RowDefinition Height="53" /><RowDefinition x:Name="OutputEditorRow" Height="220" /><RowDefinition Height="41" /></Grid.RowDefinitions>
-                                <Grid Margin="18,0"><TextBlock Text="Rewritten text" FontWeight="SemiBold" VerticalAlignment="Center" /><TextBlock Text="MOCK" Foreground="#A8ABFF" FontSize="9" FontWeight="SemiBold" HorizontalAlignment="Right" VerticalAlignment="Center" /></Grid>
+                                <Grid Margin="18,0"><TextBlock Text="Rewritten text" FontWeight="SemiBold" VerticalAlignment="Center" /></Grid>
                                 <Grid Grid.Row="1">
                                     <TextBox Text="{Binding OutputText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Rewritten text preview" />
                                     <StackPanel VerticalAlignment="Center" Margin="24" IsHitTestVisible="False">
                                         <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding OutputText}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger><DataTrigger Binding="{Binding IsBusy}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style></StackPanel.Style>
                                         <TextBlock Text="✧" FontSize="38" Foreground="#8185E8" HorizontalAlignment="Center" Margin="0,0,0,13" />
                                         <TextBlock Text="A little polish. A lot more you." TextAlignment="Center" FontSize="13" Foreground="#B9C4DF" TextWrapping="Wrap" />
-                                        <TextBlock Text="Your mock rewrite will appear here." TextAlignment="Center" FontSize="11" Foreground="#8494B8" Margin="0,8,0,0" TextWrapping="Wrap" />
+                                        <TextBlock Text="Your rewrite will appear here." TextAlignment="Center" FontSize="11" Foreground="#8494B8" Margin="0,8,0,0" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <StackPanel VerticalAlignment="Center" Margin="30" Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}">
                                         <TextBlock Text="Finding the flow…" HorizontalAlignment="Center" FontSize="15" Margin="0,0,0,14" />
-                                        <ProgressBar IsIndeterminate="True" Height="3" Width="150" Foreground="{StaticResource Primary}" Background="#152545" AutomationProperties.Name="Mock rewrite in progress" />
-                                        <TextBlock Text="Local mock service" HorizontalAlignment="Center" FontSize="11" Foreground="{StaticResource Secondary}" Margin="0,13,0,0" />
+                                        <ProgressBar IsIndeterminate="True" Height="3" Width="150" Foreground="{StaticResource Primary}" Background="#152545" AutomationProperties.Name="Rewrite in progress" />
                                     </StackPanel>
                                 </Grid>
                                 <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#152545" Margin="17,0"><Grid><TextBlock Text="{Binding OutputCharacterCount}" Foreground="{StaticResource Secondary}" FontSize="10" VerticalAlignment="Center" /><TextBlock Text="Review before you copy" Foreground="{StaticResource Secondary}" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" /></Grid></Border>
@@ -135,19 +134,27 @@
                 <StackPanel Margin="34,33" MaxWidth="900">
                     <TextBlock Text="ACCOUNT" Style="{StaticResource Eyebrow}" Foreground="#A8ABFF" />
                     <TextBlock Text="One account.&#x0a;Every place you write." FontSize="34" FontWeight="SemiBold" Margin="0,12,0,13" />
-                    <TextBlock Text="A home for secure Windows pairing, when it's ready." Style="{StaticResource SecondaryText}" Margin="0,0,0,30" />
+                    <TextBlock Text="Link this PC to the FluentSend account on your Android phone." Style="{StaticResource SecondaryText}" Margin="0,0,0,30" />
                     <Border Style="{StaticResource Card}" Padding="30">
                         <StackPanel>
-                            <Border Width="164" Height="164" Background="#0B1936" BorderBrush="#344A82" BorderThickness="1" CornerRadius="19" HorizontalAlignment="Left" Margin="0,0,0,26">
-                                <StackPanel VerticalAlignment="Center"><Viewbox Width="34" Height="42" HorizontalAlignment="Center"><Path Data="M5,1 L25,1 Q29,1 29,5 L29,37 Q29,41 25,41 L5,41 Q1,41 1,37 L1,5 Q1,1 5,1 M10,6 L20,6 M12,35 L18,35" Stroke="#8185E8" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" /></Viewbox><TextBlock Text="QR pairing" FontSize="12" HorizontalAlignment="Center" Margin="0,17,0,0" /><TextBlock Text="Not available yet" FontSize="10" Foreground="{StaticResource Secondary}" HorizontalAlignment="Center" Margin="0,5,0,0" /></StackPanel>
-                            </Border>
-                            <TextBlock Text="Not paired" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,12" />
-                            <TextBlock x:Name="PairingReason" Style="{StaticResource SecondaryText}" Margin="0,0,0,17" />
-                            <TextBlock Text="Live rewriting stays disabled. You can explore the local mock workspace without an account." Style="{StaticResource SecondaryText}" Margin="0,0,0,23" />
-                            <WrapPanel><Button Content="Pairing unavailable" IsEnabled="False" Margin="0,0,12,12" /><Button Content="Explore mock workspace →" Click="RewriteNav_Click" Margin="0,0,0,12" /></WrapPanel>
+                            <TextBlock x:Name="PairingHeading" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,12" />
+                            <TextBlock x:Name="PairingReason" Style="{StaticResource SecondaryText}" Margin="0,0,0,17" AutomationProperties.LiveSetting="Polite" />
+                            <TextBlock x:Name="PairingDiagnostic" Style="{StaticResource SecondaryText}" FontSize="11" />
+                            <StackPanel x:Name="QrPanel" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,0,0,22">
+                                <Image x:Name="PairingQr" Width="220" Height="220" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                       AutomationProperties.Name="Pairing QR code" />
+                                <TextBlock Text="CONFIRMATION CODE" Style="{StaticResource Eyebrow}" Margin="0,15,0,4" />
+                                <TextBlock x:Name="PairingCode" FontSize="26" FontWeight="SemiBold" AutomationProperties.Name="Confirmation code" />
+                                <TextBlock x:Name="PairingExpiry" Style="{StaticResource SecondaryText}" Margin="0,6,0,0" />
+                            </StackPanel>
+                            <TextBlock x:Name="SharedCredits" Style="{StaticResource SecondaryText}" Margin="0,0,0,12" />
+                            <WrapPanel>
+                                <Button x:Name="PairStart" Content="Start pairing" Click="PairStart_Click" Margin="0,0,12,12" />
+                                <Button x:Name="PairCancel" Content="Cancel pairing" Click="PairCancel_Click" Margin="0,0,12,12" />
+                                <Button Content="Open rewrite workspace" Click="RewriteNav_Click" Margin="0,0,0,12" />
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="This placeholder generates no QR code, credentials or device identity." Style="{StaticResource SecondaryText}" FontSize="11" Margin="2,19,0,0" />
                 </StackPanel>
             </ScrollViewer>
             <ScrollViewer x:Name="DevelopmentPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -159,14 +166,16 @@
                         <StackPanel>
                             <TextBlock Text="Mock rewrite service" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10" />
                             <TextBlock Text="A small set of deterministic edits demonstrates the interface. This is not AI rewriting and may leave text unchanged." Style="{StaticResource SecondaryText}" Margin="0,0,0,20" />
-                            <CheckBox x:Name="ErrorSimulation" Content="Simulate rewrite failure" Checked="ErrorSimulation_Changed" Unchecked="ErrorSimulation_Changed" AutomationProperties.Name="Simulate mock rewrite failure" />
+                            <CheckBox x:Name="MockMode" Content="Use local mock" Checked="MockMode_Changed" Unchecked="MockMode_Changed"
+                                      AutomationProperties.Name="Use local mock" Margin="0,0,0,12" />
+                            <CheckBox x:Name="ErrorSimulation" IsEnabled="{Binding IsMockMode}" Content="Simulate rewrite failure" Checked="ErrorSimulation_Changed" Unchecked="ErrorSimulation_Changed" AutomationProperties.Name="Simulate mock rewrite failure" />
                             <TextBlock Text="The next rewrite will show a recoverable error. Turn this off to return to successful mock rewrites." Style="{StaticResource SecondaryText}" FontSize="12" Margin="23,8,0,0" />
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource Card}" Padding="24" Margin="0,0,0,18">
                         <StackPanel>
                             <TextBlock Text="Development backend" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <TextBlock Text="Configuration only · no network requests" Foreground="{StaticResource Cyan}" FontSize="11" Margin="0,0,0,16" />
+                            <TextBlock Text="Pairing and authenticated rewriting" Foreground="{StaticResource Cyan}" FontSize="11" Margin="0,0,0,16" />
                             <Border Background="#040D20" CornerRadius="8"><TextBox x:Name="BackendUrlBox" IsReadOnly="True" FontSize="13" Padding="12" AutomationProperties.Name="Configured development backend URL" /></Border>
                             <TextBlock x:Name="ConfigurationMessage" Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
                             <TextBlock Text="Change DevelopmentBackendUrl in appsettings.json beside the executable, or set FLUENTSEND_DEV_BACKEND_URL, then restart. HTTPS is required except for loopback HTTP. Never put secrets in this URL." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
