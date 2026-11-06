@@ -246,11 +246,10 @@ internal sealed class WindowsSelectionCapture
         var validation = ValidateForReplacement(original);
         if (!validation.CanReplace) return false;
 
-        string? backupClipboard = null;
+        System.Windows.IDataObject? backupClipboard = null;
         try
         {
-            if (System.Windows.Clipboard.ContainsText())
-                backupClipboard = System.Windows.Clipboard.GetText();
+            backupClipboard = System.Windows.Clipboard.GetDataObject();
         }
         catch { }
 
@@ -263,7 +262,7 @@ internal sealed class WindowsSelectionCapture
 
             if (backupClipboard is not null)
             {
-                try { System.Windows.Clipboard.SetText(backupClipboard); } catch { }
+                try { System.Windows.Clipboard.SetDataObject(backupClipboard, true); } catch { }
             }
             return true;
         }
@@ -355,7 +354,10 @@ internal sealed class WindowsSelectionCapture
                 (hostClass.Equals("RichEditD2DPT", StringComparison.OrdinalIgnoreCase) ||
                  hostClass.Equals("RichEdit50W", StringComparison.OrdinalIgnoreCase))) ||
                (process.ProcessName.Equals("WINWORD", StringComparison.OrdinalIgnoreCase) &&
-                hostClass.Equals("_WwG", StringComparison.Ordinal));
+                hostClass.Equals("_WwG", StringComparison.Ordinal)) ||
+               ((process.ProcessName.Equals("chrome", StringComparison.OrdinalIgnoreCase) ||
+                 process.ProcessName.Equals("msedge", StringComparison.OrdinalIgnoreCase)) &&
+                hostClass.Equals("Chrome_RenderWidgetHostHWND", StringComparison.OrdinalIgnoreCase));
     }
 
     [StructLayout(LayoutKind.Sequential)]

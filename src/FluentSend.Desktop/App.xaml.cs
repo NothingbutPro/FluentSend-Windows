@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
@@ -27,7 +28,7 @@ public partial class App : Application
         _instanceMutex = new Mutex(true, SingleInstanceMutexName, out var isNewInstance);
         if (!isNewInstance)
         {
-            PostMessage((IntPtr)0xFFFF, WmShowApp, IntPtr.Zero, IntPtr.Zero);
+            NotifyExistingInstance(WmShowApp);
             Shutdown();
             return;
         }
@@ -103,4 +104,34 @@ public partial class App : Application
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+    private static void NotifyExistingInstance(int message)
+    {
+        var found = false;
+        EnumWindows((hwnd, _) =>
+        {
+            var sb = new StringBuilder(256);
+            GetWindowText(hwnd, sb, 256);
+            if (sb.ToString().StartsWith("Voxora", StringComparison.Ordinal))
+            {
+                PostMessage(hwnd, message, IntPtr.Zero, IntPtr.Zero);
+                found = true;
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        if (!found)
+        {
+            PostMessage((IntPtr)0xFFFF, message, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
 }

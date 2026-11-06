@@ -429,6 +429,7 @@ public partial class MainWindow : Window
         {
             var enabled = 1;
             _ = DwmSetWindowAttribute(handle, 20, ref enabled, sizeof(int));
+            _ = ChangeWindowMessageFilterEx(handle, (uint)WmShowApp, 1, IntPtr.Zero);
         }
         catch (DllNotFoundException) { }
         catch (EntryPointNotFoundException) { }
@@ -456,4 +457,8 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int RegisterWindowMessage(string lpString);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint msg, uint action, IntPtr pChangeFilterStruct);
 }
