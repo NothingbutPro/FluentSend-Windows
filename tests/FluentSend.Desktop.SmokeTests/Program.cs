@@ -15,7 +15,6 @@ using FluentSend.Core.Authentication;
 using FluentSend.Core.Configuration;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
-using FluentSend.Core.Selection;
 using FluentSend.Desktop;
 using FluentSend.Desktop.Services;
 
@@ -56,6 +55,13 @@ internal static class Program
     private static async Task RunAsync()
     {
         CheckProtectedCredentials();
+        await SelectionCaptureChecks.RunAsync();
+        Check(true, "Selection capture rejects missing or timed-out targets and redacts results");
+        Check(SelectionShortcut.Parse(null)?.DisplayName == "Ctrl+Shift+F2", "The default shortcut avoids AltGr typing chords");
+        Check(SelectionShortcut.Parse(" Shift + Ctrl + f8 ")?.DisplayName == "Ctrl+Shift+F8", "A custom shortcut is parsed and normalized");
+        Check(SelectionShortcut.Parse("Ctrl+C") is null && SelectionShortcut.Parse("Ctrl+Alt+F12") is null,
+            "Common editing commands and the reserved debugger key cannot be registered as shortcuts");
+        await CheckQuickRewriteAsync();
         var bindingErrors = new BindingErrors();
         PresentationTraceSources.DataBindingSource.Listeners.Add(bindingErrors);
         PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Warning;
@@ -66,7 +72,7 @@ internal static class Program
         using var http = new HttpClient(pairingBackend) { BaseAddress = new Uri("https://backend.test") };
         var session = new WindowsSessionClient(http, new EmptyCredentialStore(), "0.1.0");
         var window = new MainWindow(model, options, BackendSettings.Load("{\"DevelopmentBackendUrl\":\"http://localhost:5080\"}"),
-            session, new DisabledSelectionBridge());
+            session, clipboard);
         window.Show();
         await Drain();
         Console.WriteLine($"Layout: window {window.ActualWidth}x{window.ActualHeight}; content {((FrameworkElement)window.Content).ActualWidth}x{((FrameworkElement)window.Content).ActualHeight}");
@@ -172,8 +178,50 @@ internal static class Program
         Click(Named<Button>(window, "Clear draft"));
         Check(model.InputText.Length == 0 && model.OutputText.Length == 0, "Clear resets editor and preview");
         Check(clipboard.Writes.Count == 1, "Other workflow actions never write clipboard");
+        Click(Named<Button>(window, "Open quick rewrite"));
+        var quick = Application.Current.Windows.OfType<QuickRewriteWindow>().Single();
+        Check(quick.Model.IsMockMode && quick.Model.InputText.Length == 0, "The full app opens a blank quick draft in the current mode");
+        quick.Model.InputText = "quick draft fixture";
+        Click(Named<Button>(window, "Open quick rewrite"));
+        Check(Application.Current.Windows.OfType<QuickRewriteWindow>().Single() == quick &&
+            quick.Model.InputText == "quick draft fixture", "Reopening the compact window preserves its draft");
+        await quick.CloseForShutdownAsync();
         Check(bindingErrors.Errors.Count == 0, "No WPF binding errors: " + string.Join(" | ", bindingErrors.Errors));
         window.Close();
+    }
+
+    private static async Task CheckQuickRewriteAsync()
+    {
+        var clipboard = new RecordingClipboard();
+        var model = new RewriteViewModel(null, clipboard);
+        var captured = new SelectionCaptureResult(SelectionCaptureStatus.Captured, "synthetic selected passage");
+        var quick = new QuickRewriteWindow(model, captured, () => { });
+        quick.Show();
+        await Drain();
+        Check(model.InputText == "synthetic selected passage" && model.OutputText.Length == 0,
+            "Quick rewrite preloads the selection without submitting it");
+        Check(!Named<Button>(quick, "Rewrite selection").IsEnabled, "Unpaired quick rewrite blocks live requests");
+        model.SetMode(new MockRewriteService(new() { Delay = TimeSpan.Zero }), true);
+        Check(model.State == RewriteState.Idle && clipboard.Writes.Count == 0, "Switching quick mode leaves the selection and clipboard intact");
+        Click(Named<Button>(quick, "Rewrite selection"));
+        await Until(() => model.State == RewriteState.Success);
+        Check(clipboard.Writes.Count == 0, "Quick rewrite does not write the clipboard");
+        Click(Named<Button>(quick, "Copy reviewed text"));
+        Check(clipboard.Writes.SequenceEqual(new[] { model.OutputText }), "Quick Copy writes exactly the reviewed output");
+        Render(quick, "12-quick-rewrite-fixture.png");
+        Named<TextBox>(quick, "Quick draft").Text = "updated fixture";
+        await Drain();
+        Check(!Named<Button>(quick, "Paste to replace").IsEnabled, "Editing a quick draft invalidates the previous replacement");
+        Check(((TextBlock)quick.FindName("ClipboardMessage")).Text.StartsWith("Copy and Paste to replace", StringComparison.Ordinal),
+            "Editing a quick draft clears the old clipboard handoff message");
+        await quick.CloseForShutdownAsync();
+
+        var empty = new QuickRewriteWindow(new RewriteViewModel(null, clipboard),
+            new SelectionCaptureResult(SelectionCaptureStatus.Protected), () => { });
+        empty.Show();
+        await Drain();
+        Check(Named<TextBox>(empty, "Quick draft").Text.Length == 0, "Protected input opens an empty quick editor");
+        await empty.CloseForShutdownAsync();
     }
 
     private static void CheckProtectedCredentials()

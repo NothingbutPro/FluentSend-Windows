@@ -1,12 +1,16 @@
-# Future explicit selection workflow
+# Quick rewrite from a Windows editor
 
-This build registers no global shortcut and captures or replaces no external text. `DisabledSelectionBridge` always refuses operations. `SelectionSafetyPolicy` is a pure guard for future work, not a secure editor integration by itself.
+1. Keep FluentSend open and select one passage in an editable field.
+2. Press **Ctrl+Shift+F2**. Quick rewrite loads the selection when the editor provides it safely. For other fields, copy the passage in the editor and paste it into the compact draft yourself. You can also open a blank draft with **Quick rewrite** in the full app.
+3. Choose a tone and select **Rewrite**. Live mode uses the same Windows session, backend, and shared credits as the full app. Development mock mode also applies to the compact window.
+4. Review the preview. **Copy** copies it to the clipboard. **Paste to replace…** asks for confirmation before copying it. Switch to the original editor, verify that the intended text is still selected, and press **Ctrl+V**.
 
-1. User explicitly invokes FluentSend while selecting text in another application. No background capture or clipboard polling.
-2. An approved adapter inspects target metadata first. Reject password fields, unknown safety, read-only controls and missing identity **before requesting text**. For inaccessible/custom controls, fail closed.
-3. Capture a bounded, ephemeral selection snapshot tied to a process and control. Never synthesize Ctrl+C, read clipboard contents, temporarily replace clipboard contents, or promise automatic clipboard restoration.
-4. Open FluentSend and show captured input. User rewrites and reviews the output. Do not send text anywhere until the secure pairing and live API work has separately been authorized and implemented.
-5. User explicitly approves the reviewed text and chooses Replace. Immediately revalidate the original process, control, field safety, editable state, exact text and selection range/version. The current policy requires matching target/text and a capture age of at most two minutes; it also rejects future-dated captures. A future adapter must add an editor-specific range identity/version check: matching text alone cannot distinguish two identical occurrences.
-6. Perform conditional replacement only if the same selection is still active. If atomic revalidation/replacement cannot be guaranteed, leave the editor unchanged and let the user use explicit Copy. Reject focus changes, process exits, stale ranges, changed selection, inaccessible/protected controls and privilege boundary mismatches.
+Change `SelectionShortcut` in `appsettings.json` beside the executable and restart. Use two or three distinct modifiers from Ctrl, Alt, and Shift with a letter, number, Space, or F1–F24 except F12. **Development** reports whether the shortcut registered. The sidebar action remains available if the shortcut is invalid or already taken.
 
-The existing interface reserves capture and replacement seams without choosing a Windows hotkey, UI Automation strategy, editor API or authentication mechanism. Review those choices and clipboard/privacy behavior explicitly in the later integration task. Test each supported editor and define undo behavior before enabling replacement. No adapters may identify this Windows installation using Android's device identity.
+## Editor and clipboard boundaries
+
+- Automatic capture depends on the focused editor exposing one editable selection through Windows UI Automation. This includes supported Notepad and Word document controls and compatible Chrome text fields. App versions, field types, protected documents, and elevated or inaccessible windows can require manual copy and paste.
+- Capture runs on explicit invocation. Windows checks the original window, focused control and its protection metadata before reading a bounded range. Password fields, read-only or hidden ranges, unknown providers, and multiple ranges fail closed. An unresponsive provider returns a fallback without blocking the rewrite window.
+- Opening Quick rewrite leaves the clipboard untouched. Manual paste into the draft reads whatever the user chooses to paste. Copy and confirmed Paste to replace overwrite the clipboard with the reviewed preview. FluentSend does not save or restore previous clipboard contents.
+- The final replacement is a paste you perform in the editor. You choose the target window and confirm the range because the supported editors do not expose an atomic selection replacement to FluentSend.
+- Captured text stays in memory. The same explicit **Rewrite** action and error handling apply to both windows. Closing the compact window discards its draft.

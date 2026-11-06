@@ -12,7 +12,13 @@ Open `artifacts/local-win-x64/FluentSend.exe`. Keep that entire folder together:
 
 **Development → Use local mock** switches to deterministic offline rewriting without an account or credit usage. The mock accepts up to 10,000 characters. **Simulate rewrite failure** exercises its error state.
 
-The app keeps drafts, results, pairing secrets and access tokens in memory. It sends live requests with `save_history: false`. Windows DPAPI protects the per-backend refresh credential under the current Windows user, and the client saves each rotated credential before using its new access token. The client does not log credentials or draft/result text. Only the explicit Copy action writes to the clipboard.
+## Quick rewrite
+
+With FluentSend running, select a passage in an editor and press **Ctrl+Shift+F2**. If the editor cannot safely expose its selection, copy the passage yourself and paste it into the compact draft. Choose a tone, then select **Rewrite**. After reviewing the output, use **Copy** or **Paste to replace…** and paste into the original editor after verifying the selection.
+
+Set `SelectionShortcut` in `appsettings.json` beside the executable to change the shortcut. The full app's **Quick rewrite** button always opens the compact editor without capturing a selection. See the [selection workflow](docs/SELECTION-INTEGRATION.md) for editor and clipboard limits.
+
+The app keeps drafts, results, pairing secrets and access tokens in memory. It sends live requests with `save_history: false`. Windows DPAPI protects the per-backend refresh credential under the current Windows user, and the client saves each rotated credential before using its new access token. The client does not log credentials or draft/result text. Copy and confirmed Paste to replace write to the clipboard.
 
 ## Build and check
 
@@ -53,10 +59,6 @@ The default is `https://fluentsend-backend.onrender.com`. Starting the app does 
 | `src/FluentSend.Core/Selection` | Disabled cross-app bridge and pure future safety policy |
 | `src/FluentSend.Desktop` | WPF composition, QR rendering, DPAPI credential storage, local config and clipboard write adapter |
 | `tests` | xUnit behavior tests and in-process native WPF integration runner |
-
-## Next integration boundaries
-
-See the [selection integration contract](docs/SELECTION-INTEGRATION.md) for the requirements for future cross-app capture and replacement.
 
 ## Implementation report
 

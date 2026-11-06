@@ -150,19 +150,22 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
         _inputText = "";
         Invalidate();
     }
-    public void Copy()
+    public bool Copy()
     {
-        if (!CanCopy) return;
+        if (!CanCopy) return false;
+        var copied = false;
         try
         {
             _clipboard.SetText(OutputText);
             Message = "Copied to clipboard.";
+            copied = true;
         }
         catch (Exception)
         {
             Message = "The clipboard is busy. Your result is safe; try Copy again.";
         }
         Notify();
+        return copied;
     }
     private void Invalidate()
     {

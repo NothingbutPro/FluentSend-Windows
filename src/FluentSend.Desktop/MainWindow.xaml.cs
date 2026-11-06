@@ -10,7 +10,7 @@ using FluentSend.Core.Authentication;
 using FluentSend.Core.Configuration;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
-using FluentSend.Core.Selection;
+using FluentSend.Desktop.Services;
 using QRCoder;
 
 namespace FluentSend.Desktop;
@@ -21,6 +21,13 @@ public partial class MainWindow : Window
     private readonly MockRewriteOptions _mock;
     private readonly IRewriteService _mockService;
     private readonly WindowsSessionClient? _session;
+    private readonly IClipboardService _clipboard;
+    private readonly SelectionShortcut? _selectionShortcut;
+    private readonly WindowsSelectionCapture _selectionCapture = new();
+    private GlobalSelectionShortcut? _hotkey;
+    private QuickRewriteWindow? _quickRewrite;
+    private CancellationTokenSource? _selectionCancellation;
+    private bool _selectionClosing;
     private CancellationTokenSource? _pairing;
     private Task? _pairingTask;
     private readonly HashSet<Task> _rewriteTasks = [];
@@ -29,13 +36,16 @@ public partial class MainWindow : Window
     private bool _waitingToClose;
     private bool _sessionSaved;
 
-    public MainWindow(RewriteViewModel model, MockRewriteOptions mock, BackendSettings settings,
-        WindowsSessionClient? session, ISelectionBridge selection, string? sessionError = null)
+    internal MainWindow(RewriteViewModel model, MockRewriteOptions mock, BackendSettings settings,
+        WindowsSessionClient? session, IClipboardService clipboard, SelectionShortcut? selectionShortcut = null,
+        string? sessionError = null)
     {
         _model = model;
         _mock = mock;
         _mockService = new MockRewriteService(mock);
         _session = session;
+        _clipboard = clipboard;
+        _selectionShortcut = selectionShortcut;
         InitializeComponent();
         DataContext = model;
         PairingReason.Text = sessionError ?? (session switch
@@ -47,7 +57,8 @@ public partial class MainWindow : Window
         BackendUrlBox.Text = settings.DevelopmentUrl?.AbsoluteUri ?? "Not configured";
         ConfigurationMessage.Text = settings.Error ?? "Pairing and live rewriting use this backend.";
         if (settings.Error is not null) ConfigurationMessage.Foreground = (Brush)FindResource("Error");
-        SelectionStatus.Text = selection.IsEnabled ? "Unexpected selection configuration." : "Not enabled. No global hotkey, selection capture or replacement is registered.";
+        SelectionStatus.Text = "Global shortcut unavailable. Use Quick rewrite to open a draft and paste manually.";
+        Closed += (_, _) => _hotkey?.Dispose();
         if (_session is not null)
         {
             _session.StateChanged += UpdateSessionControls;
@@ -75,6 +86,8 @@ public partial class MainWindow : Window
     private void RewriteNav_Click(object sender, RoutedEventArgs e) => SelectPage(RewritePage, RewriteNav);
     private void PairNav_Click(object sender, RoutedEventArgs e) => SelectPage(PairPage, PairNav);
     private void DevelopmentNav_Click(object sender, RoutedEventArgs e) => SelectPage(DevelopmentPage, DevelopmentNav);
+    private void QuickRewrite_Click(object sender, RoutedEventArgs e)
+        => OpenQuickRewrite(new(SelectionCaptureStatus.Unsupported));
     private void ErrorSimulation_Changed(object sender, RoutedEventArgs e) => _mock.SimulateFailure = ErrorSimulation.IsChecked == true;
     private void MockMode_Changed(object sender, RoutedEventArgs e) => UpdateSessionControls();
 
@@ -85,7 +98,9 @@ public partial class MainWindow : Window
         if (_sessionSaved && !hasSession)
             PairingReason.Text = "The Windows session expired or was revoked. Start pairing again.";
         _sessionSaved = hasSession;
-        _model.SetMode(mockMode ? _mockService : hasSession ? _session : null, mockMode);
+        var rewriteService = mockMode ? _mockService : hasSession ? _session : null;
+        _model.SetMode(rewriteService, mockMode);
+        _quickRewrite?.Model.SetMode(rewriteService, mockMode);
         PairStart.IsEnabled = _session is not null && !hasSession && _pairing is null;
         PairCancel.IsEnabled = !_exchanging && _pairing is { IsCancellationRequested: false };
         LiveApiStatus.Text = hasSession ? "Windows session saved." : "Pair this PC to use live rewriting.";
@@ -198,6 +213,50 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void SelectionShortcutInvoked(nint foregroundWindow)
+    {
+        if (_selectionClosing || FocusQuickRewrite() || _selectionCancellation is not null) return;
+        using var cancellation = new CancellationTokenSource();
+        _selectionCancellation = cancellation;
+        try
+        {
+            var selection = await _selectionCapture.CaptureAsync(foregroundWindow, cancellation.Token);
+            if (!cancellation.IsCancellationRequested) OpenQuickRewrite(selection);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        finally { _selectionCancellation = null; }
+    }
+
+    private bool FocusQuickRewrite()
+    {
+        if (_quickRewrite is null) return false;
+        if (_quickRewrite.WindowState == WindowState.Minimized)
+            _quickRewrite.WindowState = WindowState.Normal;
+        _quickRewrite.Activate();
+        return true;
+    }
+
+    private void OpenQuickRewrite(SelectionCaptureResult selection)
+    {
+        if (_selectionClosing || FocusQuickRewrite()) return;
+        var window = new QuickRewriteWindow(new RewriteViewModel(null, _clipboard), selection, ShowFullWorkspace);
+        _quickRewrite = window;
+        window.Closed += (_, _) => _quickRewrite = null;
+        UpdateSessionControls();
+        window.Show();
+        window.Activate();
+    }
+
+    private void ShowFullWorkspace()
+    {
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        if (MockMode.IsChecked != true && _session?.HasSession != true)
+            SelectPage(PairPage, PairNav);
+        else
+            SelectPage(RewritePage, RewriteNav);
+        Activate();
+    }
+
     private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (EditorsGrid is null) return;
@@ -218,7 +277,10 @@ public partial class MainWindow : Window
             e.Cancel = true;
             return;
         }
-        var pending = Task.WhenAll(_rewriteTasks.Append(_pairingTask ?? Task.CompletedTask));
+        _selectionClosing = true;
+        _selectionCancellation?.Cancel();
+        var closeQuick = _quickRewrite?.CloseForShutdownAsync() ?? Task.CompletedTask;
+        var pending = Task.WhenAll(_rewriteTasks.Append(_pairingTask ?? Task.CompletedTask).Append(closeQuick));
         _model.Cancel();
         _pairing?.Cancel();
         if (pending.IsCompleted) return;
@@ -241,11 +303,18 @@ public partial class MainWindow : Window
 
     private void Window_SourceInitialized(object? sender, EventArgs e)
     {
-        // Native title-bar cosmetics only. No hooks, selection access or input injection.
+        var handle = new WindowInteropHelper(this).Handle;
+        if (_selectionShortcut is not null)
+        {
+            _hotkey = new GlobalSelectionShortcut(handle, _selectionShortcut, SelectionShortcutInvoked);
+            SelectionStatus.Text = _hotkey.IsRegistered
+                ? $"Shortcut active · {_selectionShortcut.DisplayName}"
+                : $"Could not register {_selectionShortcut.DisplayName}. Use Quick rewrite or configure another shortcut.";
+        }
         try
         {
             var enabled = 1;
-            _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 20, ref enabled, sizeof(int));
+            _ = DwmSetWindowAttribute(handle, 20, ref enabled, sizeof(int));
         }
         catch (DllNotFoundException) { }
         catch (EntryPointNotFoundException) { }

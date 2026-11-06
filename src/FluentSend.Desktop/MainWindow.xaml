@@ -30,6 +30,9 @@
                     <Button x:Name="RewriteNav" Style="{StaticResource NavButton}" Click="RewriteNav_Click" AutomationProperties.Name="Rewrite workspace">
                         <StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,12,0"><Path Data="M2,13 L2,18 L7,18 L18,7 L13,2 Z M11,4 L16,9" Stroke="#B9C4DF" StrokeThickness="1.5" /></Viewbox><TextBlock Text="Rewrite" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /></StackPanel>
                     </Button>
+                    <Button Style="{StaticResource NavButton}" Click="QuickRewrite_Click" AutomationProperties.Name="Open quick rewrite">
+                        <StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,12,0"><Path Data="M4,4 H16 V16 H4 Z M7,8 H13 M7,12 H11" Stroke="#B9C4DF" StrokeThickness="1.5" /></Viewbox><TextBlock Text="Quick rewrite" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /></StackPanel>
+                    </Button>
                     <Button x:Name="PairNav" Style="{StaticResource NavButton}" Click="PairNav_Click" AutomationProperties.Name="Pair account">
                         <StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,12,0"><Path Data="M6,5 A4,4 0 1 1 14,5 A4,4 0 1 1 6,5 M2,19 C2,10 18,10 18,19" Stroke="#B9C4DF" StrokeThickness="1.5" /></Viewbox><TextBlock Text="Pair account" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" /></StackPanel>
                     </Button>
@@ -126,7 +129,7 @@
                         </TextBlock>
                     </Border>
                     <Border BorderBrush="#192644" BorderThickness="0,1,0,0" Padding="0,18,0,0">
-                        <StackPanel><TextBlock Text="YOUR WORKFLOW, CONNECTED. SOON." Style="{StaticResource Eyebrow}" FontSize="9" /><TextBlock Text="A future shortcut will bring selected text here for review.&#x0a;Cross-app capture and replacement are disabled in this preview." Style="{StaticResource SecondaryText}" FontSize="11" Margin="0,7,0,0" /></StackPanel>
+                        <StackPanel><TextBlock Text="QUICK REWRITE" Style="{StaticResource Eyebrow}" FontSize="9" /><TextBlock Text="Use the global shortcut from an editor, or open Quick rewrite and paste a draft. See Development for the active shortcut." Style="{StaticResource SecondaryText}" FontSize="11" Margin="0,7,0,0" /></StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>
@@ -183,7 +186,11 @@
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource Card}" Padding="24">
-                        <StackPanel><TextBlock Text="Cross-app workflow" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10" /><TextBlock x:Name="SelectionStatus" Style="{StaticResource SecondaryText}" /><TextBlock Text="Future flow: explicitly invoke → review → confirm replacement. Unknown or password fields must be rejected before any text is read. The clipboard is never used to capture a selection." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" /></StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="Quick rewrite shortcut" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <TextBlock x:Name="SelectionStatus" Style="{StaticResource SecondaryText}" />
+                            <TextBlock Text="Change SelectionShortcut in appsettings.json beside the executable, then restart. Use two modifiers and a letter, number, Space, or supported function key." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
+                        </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>

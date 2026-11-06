@@ -4,7 +4,6 @@ using System.Windows;
 using FluentSend.Core.Authentication;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
-using FluentSend.Core.Selection;
 using FluentSend.Desktop.Services;
 
 namespace FluentSend.Desktop;
@@ -17,9 +16,10 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        var settings = ConfigurationLoader.Load();
+        var (settings, shortcut) = ConfigurationLoader.Load();
         var demo = new MockRewriteOptions();
-        var model = new RewriteViewModel(null, new WindowsClipboardService());
+        var clipboard = new WindowsClipboardService();
+        var model = new RewriteViewModel(null, clipboard);
         WindowsSessionClient? session = null;
         string? sessionError = null;
         if (settings.DevelopmentUrl is Uri backend)
@@ -47,8 +47,7 @@ public partial class App : Application
                 sessionError = "The protected Windows session is unavailable. Close other FluentSend windows and try again.";
             }
         }
-        ISelectionBridge selection = new DisabledSelectionBridge();
-        MainWindow = new MainWindow(model, demo, settings, session, selection, sessionError);
+        MainWindow = new MainWindow(model, demo, settings, session, clipboard, shortcut, sessionError);
         MainWindow.Show();
     }
 

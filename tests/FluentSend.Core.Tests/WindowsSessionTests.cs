@@ -290,6 +290,38 @@ public sealed class WindowsSessionTests
         Assert.Equal(2, calls);
     }
 
+    [Fact]
+    public async Task Expired_access_and_rejected_refresh_block_the_next_draft()
+    {
+        var now = new TestClock(DateTimeOffset.UtcNow);
+        var store = new CredentialStore { Value = new(DeviceId, "refresh") };
+        var calls = 0;
+        using var http = CreateHttp((request, _) => Task.FromResult(++calls switch
+        {
+            1 => Tokens("access", "rotated"),
+            2 => Json(HttpStatusCode.OK, new { output_text = "Result.", quota_remaining = 7 }),
+            3 => RejectExpiredSession(request),
+            _ => throw new InvalidOperationException("Expired session must not send a rewrite.")
+        }));
+        var session = new WindowsSessionClient(http, store, "1.0.0", now);
+        await session.RewriteAsync(new("first fixture", RewriteTone.Neutral));
+        Assert.Equal(7, session.SharedCreditsRemaining);
+
+        now.UtcNow = now.UtcNow.AddMinutes(16);
+        var error = await Assert.ThrowsAsync<WindowsApiException>(
+            () => session.RewriteAsync(new("second fixture", RewriteTone.Neutral)));
+        Assert.Contains("Pair this PC", error.Message);
+        Assert.Null(store.Value);
+        Assert.False(session.HasSession);
+        Assert.Equal(3, calls);
+
+        static HttpResponseMessage RejectExpiredSession(HttpRequestMessage request)
+        {
+            Assert.Equal("/api/v1/auth/refresh-session", request.RequestUri!.AbsolutePath);
+            return Json(HttpStatusCode.Unauthorized, new { detail = new { error = "invalid_refresh_session" } });
+        }
+    }
+
     private static HttpClient CreateHttp(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
         => new(new Handler(handler)) { BaseAddress = new Uri("https://backend.test/") };
 
@@ -314,6 +346,12 @@ public sealed class WindowsSessionTests
         public RefreshCredential? Load() => Value;
         public void Save(RefreshCredential value) => Value = value;
         public void Clear() => Value = null;
+    }
+
+    private sealed class TestClock(DateTimeOffset initial) : TimeProvider
+    {
+        public DateTimeOffset UtcNow { get; set; } = initial;
+        public override DateTimeOffset GetUtcNow() => UtcNow;
     }
 
     private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
