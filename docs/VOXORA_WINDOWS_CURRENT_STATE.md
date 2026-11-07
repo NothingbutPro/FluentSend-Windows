@@ -2,8 +2,7 @@
 
 **Date:** 2026-11-07  
 **Branch:** `codex/windows-next`  
-**Base Commit:** `4f9ae67`  
-**Latest Local Commit:** Head of `codex/windows-next` with `ClipboardPaste.cs` stream preservation fix  
+**Base Commit:** `48194d8`  
 **Platform:** Windows 11 (x64) · .NET 10 (net10.0-windows) · WPF  
 **Main Executable:** `artifacts/local-win-x64/FluentSend.exe` (brand: Voxora)
 
@@ -98,8 +97,11 @@ P:\Projects\FluentSendWindows\
 | **DPAPI Session Persistence** | **PASS** | Session saved to `%LOCALAPPDATA%\FluentSend\Sessions\4D7A8B603B40F4DA423A58336FA0C7A582DC001F7B2127253D00865A98BCB747.bin` (linked to `device-8a15de44-2eba-4bab-a91f-de06f0742da3`). App displays `"Windows session saved"`. |
 | **Selection Fallback Guard** | **PASS (Simulated)** | Non-collapsed selection is strictly downgraded to `CopyOnly`, blocking destructive caret insertion (`CanAttemptInsertion == false`). |
 | **Password Field Guard** | **PASS (Simulated)** | Protected edit fields (`IsPassword == true`) return `Protected`, blocking capture and insertion. |
-| **Clipboard History Exclusion & Restoration** | **PASS** | Restores multi-format clipboard (including binary MemoryStreams, HTML, and Unicode text). Fix applied to `ClipboardPaste.cs` for Chromium internal token streams. |
-| **End-to-End Headless Notepad Test** | **PARTIAL / DIAGNOSED** | In an unattended/headless agent console session, Windows reports `GetForegroundWindow() == 0`, meaning `IsCurrentWindow()` fails. In an interactive desktop session, `WindowsSelectionCapture` successfully targets `RichEditD2DPT` (Notepad). |
+| **Clipboard MemoryStream & Chrome Regression** | **PASS** | While Google Chrome is actively running, seeded multi-format clipboard with HTML, Unicode text, and Chromium `MemoryStream` tokens (`Chromium internal source RFH token`, `Chromium internal source URL`). Verified complete byte-for-byte restoration after both successful paste and rejected failure paths. |
+| **Security: Target Changed Guard** | **PASS (Fixture)** | Recheck detecting target control identity change after recording immediately aborts insertion (`Sent == false`, `ClipboardRestored == true`) without dispatching input. |
+| **Security: Target Closed Guard** | **PASS (Fixture)** | Recheck detecting target window closure/unavailability immediately aborts insertion (`Sent == false`, `ClipboardRestored == true`) and never redirects paste into another application. |
+| **Security: Selection & Protected Guards** | **PASS (Fixture)** | Protected password input refuses recording (`microphone.Starts == 0`). Existing non-collapsed selection forces `CopyOnly` and disables in-place insertion. |
+| **Interactive Desktop Notepad End-to-End** | **NOT TESTED (Agent Environment Limit)** | Agent operates in a headless/background console session without an active interactive console focus (`GetForegroundWindow() == 0`). Physical keyboard hotkey invocation and physical speech in an active desktop session must be executed by a user at the display. |
 
 ---
 

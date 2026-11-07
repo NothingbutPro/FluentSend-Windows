@@ -79,6 +79,20 @@ internal static class SelectionCaptureChecks
         var result = await capture.InsertAtCaretAsync(unanchored, "transcript fixture", 0, CancellationToken.None);
         if (result.Sent || !result.ClipboardRestored)
             throw new InvalidOperationException("An unanchored caret must reject insertion before accessing the clipboard.");
+
+        // Target changed after recording blocks unsafe insertion
+        var changedCapture = new WindowsSelectionCapture((_, _) =>
+            unanchored with { TargetControlIdentity = "1,999" });
+        var changedResult = await changedCapture.InsertAtCaretAsync(unanchored, "transcript fixture", 0, CancellationToken.None);
+        if (changedResult.Sent || !changedResult.ClipboardRestored)
+            throw new InvalidOperationException("A target control that changed after recording must abort insertion.");
+
+        // Closing the target never redirects insertion into another application
+        var closedCapture = new WindowsSelectionCapture((_, _) =>
+            new(SelectionCaptureStatus.Unavailable));
+        var closedResult = await closedCapture.InsertAtCaretAsync(unanchored, "transcript fixture", 0, CancellationToken.None);
+        if (closedResult.Sent || !closedResult.ClipboardRestored)
+            throw new InvalidOperationException("A target that closed after recording must abort insertion without dispatching input.");
     }
 
     private static void CheckSelectionIdentity()
@@ -97,12 +111,16 @@ internal static class SelectionCaptureChecks
     {
         var original = ClipboardPaste.Capture()
             ?? throw new InvalidOperationException("Cannot safely seed the test with the current clipboard formats.");
+        var rfhToken = new byte[] { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF };
+        var sourceUrl = System.Text.Encoding.UTF8.GetBytes("https://example.com/test-rfh");
         try
         {
             var fixture = new System.Windows.DataObject();
             fixture.SetData(System.Windows.DataFormats.Html, "<b>Rich fixture</b>");
             fixture.SetData(System.Windows.DataFormats.UnicodeText, "Plain fixture");
             fixture.SetData(System.Windows.DataFormats.Locale, new System.IO.MemoryStream([9, 4, 0, 0]), false);
+            fixture.SetData("Chromium internal source RFH token", new System.IO.MemoryStream(rfhToken), false);
+            fixture.SetData("Chromium internal source URL", new System.IO.MemoryStream(sourceUrl), false);
             fixture.SetImage(System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96,
                 System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 10, 20, 30, 255 }, 4));
             System.Windows.Clipboard.SetDataObject(fixture, true);
@@ -149,7 +167,7 @@ internal static class SelectionCaptureChecks
             original.Restore();
         }
 
-        static void CheckFixture(string stage)
+        void CheckFixture(string stage)
         {
             var restored = System.Windows.Clipboard.GetDataObject();
             var html = (string?)restored?.GetData(System.Windows.DataFormats.Html) == "<b>Rich fixture</b>";
@@ -157,8 +175,12 @@ internal static class SelectionCaptureChecks
             var bitmap = System.Windows.Clipboard.ContainsImage();
             var locale = restored?.GetData(System.Windows.DataFormats.Locale, false) is System.IO.MemoryStream stream &&
                          stream.ToArray().SequenceEqual(new byte[] { 9, 4, 0, 0 });
-            if (!html || !text || !bitmap || !locale)
-                throw new InvalidOperationException($"Clipboard fixture mismatch after {stage}. HTML={html}, Unicode={text}, bitmap={bitmap}, locale={locale}.");
+            var rfh = restored?.GetData("Chromium internal source RFH token", false) is System.IO.MemoryStream rfhStream &&
+                      rfhStream.ToArray().SequenceEqual(rfhToken);
+            var url = restored?.GetData("Chromium internal source URL", false) is System.IO.MemoryStream urlStream &&
+                      urlStream.ToArray().SequenceEqual(sourceUrl);
+            if (!html || !text || !bitmap || !locale || !rfh || !url)
+                throw new InvalidOperationException($"Clipboard fixture mismatch after {stage}. HTML={html}, Unicode={text}, bitmap={bitmap}, locale={locale}, rfh={rfh}, url={url}.");
         }
     }
 
@@ -170,6 +192,9 @@ internal static class SelectionCaptureChecks
 
         if (WindowsSelectionCapture.CanAttemptReplacement(protectedCapture, DateTimeOffset.UtcNow))
             throw new InvalidOperationException("Protected fields must never be validated for replacement.");
+
+        if (WindowsSelectionCapture.CanAttemptInsertion(protectedCapture, DateTimeOffset.UtcNow))
+            throw new InvalidOperationException("Protected fields must never be validated for caret insertion.");
     }
 
     private static void CheckEdgeCases()
@@ -179,5 +204,9 @@ internal static class SelectionCaptureChecks
         if (WindowsSelectionCapture.CanAttemptReplacement(emptyCapture, DateTimeOffset.UtcNow))
             throw new InvalidOperationException("Empty selection must not allow replacement.");
 
+        // 2. Existing non-empty selection forces Copy-only mode
+        var copyOnlyCapture = new SelectionCaptureResult(SelectionCaptureStatus.CopyOnly, "existing selected text");
+        if (WindowsSelectionCapture.CanAttemptInsertion(copyOnlyCapture, DateTimeOffset.UtcNow))
+            throw new InvalidOperationException("Existing selection must force Copy-only and forbid caret insertion.");
     }
 }
