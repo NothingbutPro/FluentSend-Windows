@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows;
-using System.Windows.Interop;
 using FluentSend.Core.Authentication;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
@@ -15,9 +14,12 @@ namespace FluentSend.Desktop;
 public partial class App : Application
 {
     private const string SingleInstanceMutexName = "Local\\VoxoraWindows_SingleInstance_Mutex";
-    private static readonly int WmShowApp = RegisterWindowMessage("Voxora_ShowApp_SingleInstance");
+    private const string WakeEventName = "Local\\FluentSendWindows_ShowDashboard";
 
     private Mutex? _instanceMutex;
+    private bool _ownsInstance;
+    private EventWaitHandle? _wakeEvent;
+    private RegisteredWaitHandle? _wakeRegistration;
     private HttpClient? _http;
     private WindowsCredentialStore? _store;
 
@@ -25,10 +27,19 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        _instanceMutex = new Mutex(true, SingleInstanceMutexName, out var isNewInstance);
-        if (!isNewInstance)
+        var startInBackground = e.Args.Any(arg =>
+            arg.Equals("--background", StringComparison.OrdinalIgnoreCase) ||
+            arg.Equals("--tray", StringComparison.OrdinalIgnoreCase));
+        // Open the event first so a second launch can signal even before the dashboard HWND exists.
+        _wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, WakeEventName, out var newEvent);
+        _instanceMutex = new Mutex(true, SingleInstanceMutexName, out _ownsInstance);
+        if (!_ownsInstance)
         {
-            NotifyExistingInstance(WmShowApp);
+            if (!startInBackground)
+            {
+                if (newEvent) NotifyLegacyInstance();
+                else _wakeEvent.Set();
+            }
             Shutdown();
             return;
         }
@@ -50,8 +61,8 @@ public partial class App : Application
                     Timeout = TimeSpan.FromSeconds(30),
                     MaxResponseContentBufferSize = 1024 * 1024
                 };
-                var client = new WindowsSessionClient(_http, _store,
-                    typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.1.0");
+                var client = new WindowsSessionClient(_http, _store, BuildInfo.Version,
+                    buildVersion: BuildInfo.InformationalVersion);
                 client.LoadSavedSession();
                 session = client;
             }
@@ -61,40 +72,29 @@ public partial class App : Application
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
-                sessionError = "The protected Windows session is unavailable. Close other Voxora windows and try again.";
+                sessionError = "The protected Windows session is unavailable. Close other FluentSend windows and try again.";
             }
         }
 
-        var window = new MainWindow(model, demo, settings, session, clipboard, shortcut, sessionError, voice);
+        var window = new MainWindow(model, demo, settings, session, clipboard, shortcut, sessionError, voice,
+            BackgroundPreferences.Load());
         MainWindow = window;
+        SessionEnding += (_, _) => window.RequestQuit();
+        _wakeRegistration = ThreadPool.RegisterWaitForSingleObject(_wakeEvent,
+            (_, _) => _ = Dispatcher.InvokeAsync(window.RestoreFromTray), null, Timeout.Infinite, executeOnlyOnce: false);
 
-        var startInBackground = e.Args.Any(arg =>
-            arg.Equals("--background", StringComparison.OrdinalIgnoreCase) ||
-            arg.Equals("--tray", StringComparison.OrdinalIgnoreCase));
-
-        if (startInBackground)
-        {
-            _ = new WindowInteropHelper(window).EnsureHandle();
-            window.WindowState = WindowState.Minimized;
-            window.ShowInTaskbar = false;
-            window.Hide();
-        }
-        else
-        {
-            window.Show();
-        }
+        if (startInBackground) window.StartInTray();
+        else window.Show();
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        try
-        {
-            _instanceMutex?.ReleaseMutex();
-        }
-        catch (ApplicationException) { }
-        _instanceMutex?.Dispose();
+        _wakeRegistration?.Unregister(null);
+        _wakeEvent?.Dispose();
         _http?.Dispose();
         _store?.Dispose();
+        if (_ownsInstance) _instanceMutex?.ReleaseMutex();
+        _instanceMutex?.Dispose();
         base.OnExit(e);
     }
 
@@ -114,24 +114,16 @@ public partial class App : Application
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
 
-    private static void NotifyExistingInstance(int message)
+    private static void NotifyLegacyInstance()
     {
-        var found = false;
+        var message = RegisterWindowMessage("Voxora_ShowApp_SingleInstance");
         EnumWindows((hwnd, _) =>
         {
             var sb = new StringBuilder(256);
             GetWindowText(hwnd, sb, 256);
-            if (sb.ToString().StartsWith("Voxora", StringComparison.Ordinal))
-            {
-                PostMessage(hwnd, message, IntPtr.Zero, IntPtr.Zero);
-                found = true;
-            }
-            return true;
+            if (sb.ToString() != "Voxora · Premium Voice and Text") return true;
+            PostMessage(hwnd, message, IntPtr.Zero, IntPtr.Zero);
+            return false;
         }, IntPtr.Zero);
-
-        if (!found)
-        {
-            PostMessage((IntPtr)0xFFFF, message, IntPtr.Zero, IntPtr.Zero);
-        }
     }
 }

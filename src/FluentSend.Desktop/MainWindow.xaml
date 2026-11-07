@@ -3,31 +3,13 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:FluentSend.Core.Presentation;assembly=FluentSend.Core"
         xmlns:desktop="clr-namespace:FluentSend.Desktop"
-        Title="Voxora · Premium Voice and Text" Width="1240" Height="860" MinWidth="800" MinHeight="640"
+        Title="FluentSend" Icon="/FluentSend;component/Assets/FluentSend-App-Icon.ico"
+        Width="1240" Height="860" MinWidth="800" MinHeight="640"
         Background="{StaticResource BackgroundPrimaryBrush}" Foreground="{StaticResource TextPrimaryBrush}"
         FontFamily="Segoe UI Variable, Segoe UI, sans-serif" WindowStartupLocation="CenterScreen"
         SizeChanged="Window_SizeChanged" Closing="Window_Closing" SourceInitialized="Window_SourceInitialized"
         StateChanged="Window_StateChanged"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
-    <Window.Icon>
-        <DrawingImage>
-            <DrawingImage.Drawing>
-                <DrawingGroup>
-                    <GeometryDrawing Brush="{StaticResource PrimaryButtonGradient}"
-                                     Geometry="M 4,0 L 28,0 Q 32,0 32,4 L 32,28 Q 32,32 28,32 L 4,32 Q 0,32 0,28 L 0,4 Q 0,0 4,0" />
-                    <GeometryDrawing>
-                        <GeometryDrawing.Pen>
-                            <Pen Brush="White" Thickness="3.2" StartLineCap="Round" EndLineCap="Round" LineJoin="Round" />
-                        </GeometryDrawing.Pen>
-                        <GeometryDrawing.Geometry>
-                            <PathGeometry Figures="M 9,10 L 16,23 L 23,10" />
-                        </GeometryDrawing.Geometry>
-                    </GeometryDrawing>
-                </DrawingGroup>
-            </DrawingImage.Drawing>
-        </DrawingImage>
-    </Window.Icon>
-
     <Grid x:Name="WindowContent" Background="{StaticResource BackgroundPrimaryBrush}" SizeChanged="Content_SizeChanged">
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="RailColumn" Width="210" />
@@ -42,15 +24,11 @@
                 <StackPanel DockPanel.Dock="Top">
                     <!-- Brand Header -->
                     <StackPanel Orientation="Horizontal" Margin="4,0,0,32" VerticalAlignment="Center">
-                        <Border Width="36" Height="36" Background="{StaticResource PrimaryButtonGradient}"
-                                CornerRadius="10" Margin="0,0,11,0">
-                            <Path Stroke="White" StrokeThickness="2.8" StrokeStartLineCap="Round"
-                                  StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center"
-                                  Data="M 4,5 L 11,18 L 18,5" Margin="0,1,0,0" />
-                        </Border>
+                        <Image Width="36" Height="36" Margin="0,0,11,0"
+                               Source="/FluentSend;component/Assets/FluentSend-Logo.png"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="Voxora" FontSize="19" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
+                            <TextBlock Text="FluentSend" FontSize="19" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" />
                             <TextBlock Text="Speak naturally. Send perfectly." FontSize="9.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,1,0,0" />
                         </StackPanel>
                     </StackPanel>
@@ -152,7 +130,7 @@
                             <TextBlock Text="Runs in background" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="14,3,0,0" />
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="Voxora Windows v0.2" FontSize="10" Foreground="#65718D" Margin="2,0,0,0" />
+                    <TextBlock x:Name="BuildLabel" FontSize="10" Foreground="#65718D" Margin="2,0,0,0" />
                 </StackPanel>
                 <Grid />
             </DockPanel>
@@ -172,7 +150,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel>
                             <TextBlock Text="WELCOME BACK" Style="{StaticResource AccentEyebrow}" />
-                            <TextBlock Text="Voxora Dashboard" FontSize="30" FontWeight="Bold" Margin="0,6,0,6" />
+                            <TextBlock Text="FluentSend Dashboard" FontSize="30" FontWeight="Bold" Margin="0,6,0,6" />
                             <TextBlock Text="Speak naturally. Send perfectly." Style="{StaticResource SecondaryText}" FontSize="14" />
                         </StackPanel>
                         <Border Grid.Column="1" VerticalAlignment="Center" Background="#1A2454"
@@ -195,7 +173,7 @@
                             <StackPanel>
                                 <TextBlock Text="AI REWRITING" Style="{StaticResource AccentEyebrow}" Margin="0,0,0,8" />
                                 <TextBlock Text="Your words, refined." FontSize="24" FontWeight="Bold" Margin="0,0,0,10" />
-                                <TextBlock Text="Type, paste, or select text in any editor to rewrite with tone-matched clarity. Live requests use shared credits from your linked Voxora Android account."
+                                <TextBlock Text="Type, paste, or select text in any editor to rewrite with tone-matched clarity. Live requests use shared credits from your linked Android account."
                                            Style="{StaticResource SecondaryText}" FontSize="13.5" MaxWidth="620" />
                                 <WrapPanel Margin="0,18,0,0">
                                     <Button Content="✦  Open Rewrite Workspace" Style="{StaticResource PrimaryButton}"
@@ -416,12 +394,12 @@
                             </StackPanel>
 
                             <TextBlock Text="Microphone Safety Commitment" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
-                            <TextBlock Text="Voxora Windows never records microphone audio in the background or monitors ambient speech."
+                            <TextBlock Text="FluentSend Windows never records microphone audio in the background or monitors ambient speech."
                                        Style="{StaticResource SecondaryText}" Margin="0,0,0,14" />
 
                             <StackPanel Margin="4,0,0,0">
                                 <TextBlock Text="• Hold to talk or choose Start while this page is active." Style="{StaticResource SecondaryText}" Margin="0,0,0,6" />
-                                <TextBlock Text="• Audio stays in memory. Transcribe sends the take to Voxora for cloud speech recognition. Cancel or leave this page to discard an unsent take." Style="{StaticResource SecondaryText}" Margin="0,0,0,6" TextWrapping="Wrap" />
+                                <TextBlock Text="• Audio stays in memory. Transcribe sends the take to FluentSend for cloud speech recognition. Cancel or leave this page to discard an unsent take." Style="{StaticResource SecondaryText}" Margin="0,0,0,6" TextWrapping="Wrap" />
                                 <TextBlock Text="• Text from other applications is accessed strictly when you trigger the Quick Rewrite shortcut." Style="{StaticResource SecondaryText}" />
                             </StackPanel>
                         </StackPanel>
@@ -436,7 +414,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel>
                                 <TextBlock Text="Use voice today on mobile" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6" />
-                                <TextBlock Text="The Voxora Android keyboard provides live speech dictation with tone rewriting on your phone."
+                                <TextBlock Text="The Android keyboard provides live speech dictation with tone rewriting on your phone."
                                            Style="{StaticResource SecondaryText}" FontSize="12.5" />
                             </StackPanel>
                             <Button Grid.Column="1" Content="Pair Android Device" Click="PairNav_Click" VerticalAlignment="Center" Margin="16,0,0,0" />
@@ -450,7 +428,7 @@
                 <StackPanel Margin="34,33" MaxWidth="900">
                     <TextBlock Text="ACCOUNT" Style="{StaticResource Eyebrow}" Foreground="#A8ABFF" />
                     <TextBlock Text="One account.&#x0a;Every place you write." FontSize="34" FontWeight="SemiBold" Margin="0,12,0,13" />
-                    <TextBlock Text="Link this PC to the Voxora account on your Android phone." Style="{StaticResource SecondaryText}" Margin="0,0,0,30" />
+                    <TextBlock Text="Link this PC to your account on your Android phone." Style="{StaticResource SecondaryText}" Margin="0,0,0,30" />
                     <Border Style="{StaticResource Card}" Padding="30">
                         <StackPanel>
                             <TextBlock x:Name="PairingHeading" FontSize="23" FontWeight="SemiBold" Margin="0,0,0,12" />
@@ -467,6 +445,7 @@
                             <WrapPanel>
                                 <Button x:Name="PairStart" Content="Start pairing" Click="PairStart_Click" Margin="0,0,12,12" />
                                 <Button x:Name="PairCancel" Content="Cancel pairing" Click="PairCancel_Click" Margin="0,0,12,12" />
+                                <Button x:Name="AccountCheck" Content="Check connection" Click="AccountCheck_Click" Margin="0,0,12,12" />
                                 <Button Content="Open rewrite workspace" Click="RewriteNav_Click" Margin="0,0,0,12" />
                             </WrapPanel>
                         </StackPanel>
@@ -485,11 +464,18 @@
                     <Border Style="{StaticResource Card}" Padding="24" Margin="0,0,0,18">
                         <StackPanel>
                             <TextBlock Text="Background Operation" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,10" />
-                            <TextBlock Text="Keep Voxora active in the notification area for instant rewriting across all Windows applications." Style="{StaticResource SecondaryText}" Margin="0,0,0,18" />
+                            <TextBlock Text="Keep FluentSend active in the notification area for instant rewriting across all Windows applications." Style="{StaticResource SecondaryText}" Margin="0,0,0,18" />
                             <CheckBox x:Name="MinimizeToTrayCheck" Content="Minimize to system tray" IsChecked="True"
-                                      Checked="MinimizeToTray_Changed" Unchecked="MinimizeToTray_Changed"
+                                      Checked="BackgroundPreference_Changed" Unchecked="BackgroundPreference_Changed"
                                       AutomationProperties.Name="Minimize to system tray" Margin="0,0,0,12" />
                             <TextBlock Text="When minimized, the app hides from the taskbar and can be restored from the tray icon or menu." Style="{StaticResource SecondaryText}" FontSize="12" Margin="23,0,0,16" />
+                            <CheckBox x:Name="CloseToTrayCheck" Content="Keep running when I close the dashboard"
+                                      Checked="BackgroundPreference_Changed" Unchecked="BackgroundPreference_Changed" Margin="0,0,0,12" />
+                            <CheckBox x:Name="RestingBarCheck" Content="Show the resting dictation bar while the dashboard is hidden"
+                                      Checked="BackgroundPreference_Changed" Unchecked="BackgroundPreference_Changed" Margin="0,0,0,12" />
+                            <TextBlock Text="Floating bar placement" Style="{StaticResource SecondaryText}" Margin="0,0,0,6" />
+                            <ComboBox x:Name="FloatingDockChoice" Width="138" HorizontalAlignment="Left" Margin="0,0,0,14"
+                                      AutomationProperties.Name="Floating bar placement" SelectionChanged="FloatingDock_Changed" />
                             <CheckBox x:Name="StartupCheck" Content="Start with Windows (disabled by default)" IsChecked="False"
                                       Checked="Startup_Changed" Unchecked="Startup_Changed"
                                       AutomationProperties.Name="Start with Windows" Margin="0,0,0,12" />
@@ -518,6 +504,7 @@
                             <TextBlock x:Name="ConfigurationMessage" Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
                             <TextBlock Text="Change DevelopmentBackendUrl in appsettings.json beside the executable, or set FLUENTSEND_DEV_BACKEND_URL, then restart. HTTPS is required except for loopback HTTP. Never put secrets in this URL." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
                             <TextBlock x:Name="LiveApiStatus" Foreground="#B9BEFF" FontSize="12" Margin="0,18,0,0" TextWrapping="Wrap" />
+                            <TextBlock x:Name="BuildDetails" Style="{StaticResource SecondaryText}" FontSize="11" Margin="0,8,0,0" />
                         </StackPanel>
                     </Border>
 
@@ -529,7 +516,7 @@
                             <CheckBox x:Name="PauseShortcutsCheck" Content="Pause global shortcuts" IsChecked="False"
                                       Checked="PauseShortcuts_Changed" Unchecked="PauseShortcuts_Changed"
                                       AutomationProperties.Name="Pause global shortcuts" Margin="0,14,0,4" />
-                            <TextBlock Text="Temporarily disable the global selection shortcut without quitting Voxora." Style="{StaticResource SecondaryText}" FontSize="12" Margin="23,0,0,12" />
+                            <TextBlock Text="Temporarily disable the global selection shortcut without quitting FluentSend." Style="{StaticResource SecondaryText}" FontSize="12" Margin="23,0,0,12" />
                             <TextBlock Text="Change SelectionShortcut in appsettings.json beside the executable, then restart. Use two modifiers and a letter, number, Space, or supported function key." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,0,0,0" />
                             <TextBlock x:Name="VoiceShortcutStatus" Style="{StaticResource SecondaryText}" Margin="0,12,0,4" />
                             <TextBlock Text="Change VoiceShortcut in appsettings.json and restart. Press it once to start dictation and again to stop. Set VoiceStopToTranscribe to true to submit on Stop, or EnableVoiceAccuracyQa to true for the development comparison panel."

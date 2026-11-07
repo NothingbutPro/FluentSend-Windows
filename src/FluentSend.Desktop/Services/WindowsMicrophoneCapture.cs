@@ -26,20 +26,24 @@ internal sealed class WindowsMicrophoneCapture : IMicrophoneCapture
         }
     }
 
-    public async Task<VoiceClip> RecordAsync(Action<string> started, CancellationToken stop)
+    public Task<VoiceClip> RecordAsync(Action<string> started, CancellationToken stop)
+        => RecordAsync(started, null, stop);
+
+    public async Task<VoiceClip> RecordAsync(Action<string> started, Action<ReadOnlySpan<byte>>? observePcm,
+        CancellationToken stop)
     {
         if (Interlocked.CompareExchange(ref _recording, 1, 0) != 0)
             throw new VoiceCaptureException(VoiceFailure.DeviceUnavailable);
-        try { return await Task.Run(() => Record(started, stop), stop).ConfigureAwait(false); }
+        try { return await Task.Run(() => Record(started, observePcm, stop), stop).ConfigureAwait(false); }
         finally { Volatile.Write(ref _recording, 0); }
     }
 
-    private static VoiceClip Record(Action<string> started, CancellationToken stop)
+    private static VoiceClip Record(Action<string> started, Action<ReadOnlySpan<byte>>? observePcm, CancellationToken stop)
     {
         byte[]? samples = new byte[VoiceClip.MaxBytes];
         try
         {
-            var length = Capture(samples, started, stop);
+            var length = Capture(samples, started, observePcm, stop);
             var clip = new VoiceClip(samples, length);
             samples = null;
             return clip;
@@ -59,7 +63,8 @@ internal sealed class WindowsMicrophoneCapture : IMicrophoneCapture
         }
     }
 
-    private static int Capture(byte[] samples, Action<string> started, CancellationToken stop)
+    private static int Capture(byte[] samples, Action<string> started, Action<ReadOnlySpan<byte>>? observePcm,
+        CancellationToken stop)
     {
         stop.ThrowIfCancellationRequested();
         using var devices = new MMDeviceEnumerator();
@@ -84,6 +89,7 @@ internal sealed class WindowsMicrophoneCapture : IMicrophoneCapture
                     continue;
                 }
 
+                var previousLength = length;
                 var packet = packets.GetBuffer(out var frames, out var flags);
                 try
                 {
@@ -96,6 +102,8 @@ internal sealed class WindowsMicrophoneCapture : IMicrophoneCapture
                 {
                     packets.ReleaseBuffer(frames);
                 }
+                if (!stop.IsCancellationRequested)
+                    observePcm?.Invoke(samples.AsSpan(previousLength, length - previousLength));
             }
         }
         finally

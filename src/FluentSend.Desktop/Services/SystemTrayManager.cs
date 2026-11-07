@@ -5,7 +5,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace FluentSend.Desktop.Services;
 
@@ -15,7 +14,6 @@ public sealed class SystemTrayManager : IDisposable
     public const int WmTrayCallback = WmUser + 101;
 
     private const int NimAdd = 0x00000000;
-    private const int NimModify = 0x00000001;
     private const int NimDelete = 0x00000002;
 
     private const int NifMessage = 0x00000001;
@@ -59,11 +57,15 @@ public sealed class SystemTrayManager : IDisposable
             _pauseShortcutsItem.Header = isPaused ? "Resume Shortcuts" : "Pause Shortcuts";
     }
 
+    internal bool IsAvailable => _isCreated;
+
+    internal void RestoreIcon() => InitializeIcon();
+
     private void InitializeIcon()
     {
         try
         {
-            _hIcon = CreateIconHandle();
+            if (_hIcon == IntPtr.Zero) _hIcon = CreateIconHandle();
             if (_hIcon == IntPtr.Zero) return;
 
             var nid = new NotifyIconData
@@ -74,7 +76,7 @@ public sealed class SystemTrayManager : IDisposable
                 uFlags = NifMessage | NifIcon | NifTip,
                 uCallbackMessage = WmTrayCallback,
                 hIcon = _hIcon,
-                szTip = "Voxora · Premium Voice & Text"
+                szTip = "FluentSend"
             };
 
             _isCreated = Shell_NotifyIconW(NimAdd, ref nid);
@@ -89,43 +91,27 @@ public sealed class SystemTrayManager : IDisposable
     {
         try
         {
-            var visual = new DrawingVisual();
-            using (var dc = visual.RenderOpen())
+            var uri = new Uri("pack://application:,,,/FluentSend;component/Assets/FluentSend-App-Icon.ico");
+            using var icon = Application.GetResourceStream(uri)?.Stream;
+            if (icon is null) return IntPtr.Zero;
+
+            // Use the original 32px frame from the supplied multi-resolution ICO.
+            using var reader = new BinaryReader(icon);
+            if (reader.ReadUInt16() != 0 || reader.ReadUInt16() != 1) return IntPtr.Zero;
+            var count = reader.ReadUInt16();
+            for (var frame = 0; frame < count; frame++)
             {
-                var brush = new LinearGradientBrush(
-                    Color.FromRgb(0x27, 0x5B, 0xFF),
-                    Color.FromRgb(0x70, 0x4D, 0xFF),
-                    new Point(0, 0), new Point(1, 1));
-                dc.DrawRoundedRectangle(brush, null, new Rect(0, 0, 32, 32), 7, 7);
-
-                var pen = new Pen(Brushes.White, 3.2)
-                {
-                    StartLineCap = PenLineCap.Round,
-                    EndLineCap = PenLineCap.Round,
-                    LineJoin = PenLineJoin.Round
-                };
-
-                var geometry = new StreamGeometry();
-                using (var ctx = geometry.Open())
-                {
-                    ctx.BeginFigure(new Point(9, 10), false, false);
-                    ctx.LineTo(new Point(16, 23), true, false);
-                    ctx.LineTo(new Point(23, 10), true, false);
-                }
-                geometry.Freeze();
-                dc.DrawGeometry(null, pen, geometry);
+                var width = reader.ReadByte();
+                var height = reader.ReadByte();
+                reader.ReadBytes(6);
+                var size = reader.ReadInt32();
+                var offset = reader.ReadUInt32();
+                if (width != 32 || height != 32 || size <= 0) continue;
+                icon.Position = offset;
+                var pixels = reader.ReadBytes(size);
+                return CreateIconFromResourceEx(pixels, (uint)pixels.Length, true, 0x00030000, 32, 32, 0);
             }
-
-            var rtb = new RenderTargetBitmap(32, 32, 96, 96, PixelFormats.Pbgra32);
-            rtb.Render(visual);
-
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(rtb));
-            using var ms = new MemoryStream();
-            encoder.Save(ms);
-            var bytes = ms.ToArray();
-
-            return CreateIconFromResourceEx(bytes, (uint)bytes.Length, true, 0x00030000, 32, 32, 0);
+            return IntPtr.Zero;
         }
         catch
         {
@@ -141,7 +127,7 @@ public sealed class SystemTrayManager : IDisposable
 
         var headerItem = new MenuItem
         {
-            Header = "Voxora Windows",
+            Header = "FluentSend",
             IsEnabled = false,
             FontWeight = FontWeights.Bold
         };
@@ -150,7 +136,7 @@ public sealed class SystemTrayManager : IDisposable
 
         var openItem = new MenuItem
         {
-            Header = "Open Voxora",
+            Header = "Open FluentSend",
             FontWeight = FontWeights.SemiBold
         };
         openItem.Click += (_, _) => _onOpen();
@@ -185,10 +171,15 @@ public sealed class SystemTrayManager : IDisposable
 
         var exitItem = new MenuItem
         {
-            Header = "Exit"
+            Header = "Quit FluentSend"
         };
         exitItem.Click += (_, _) => _onExit();
         _contextMenu.Items.Add(exitItem);
+        _contextMenu.Opened += (_, _) =>
+        {
+            if (PresentationSource.FromVisual(_contextMenu) is HwndSource popup)
+                SetForegroundWindow(popup.Handle);
+        };
     }
 
     public void HandleTrayMessage(IntPtr lParam)
@@ -207,12 +198,7 @@ public sealed class SystemTrayManager : IDisposable
     private void ShowContextMenu()
     {
         if (_contextMenu is null) return;
-        if (!GetCursorPos(out var pt)) return;
-
-        SetForegroundWindow(_hwnd);
-        _contextMenu.Placement = PlacementMode.AbsolutePoint;
-        _contextMenu.HorizontalOffset = pt.X;
-        _contextMenu.VerticalOffset = pt.Y;
+        _contextMenu.Placement = PlacementMode.MousePoint;
         _contextMenu.IsOpen = true;
     }
 
@@ -220,6 +206,7 @@ public sealed class SystemTrayManager : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (_contextMenu is not null) _contextMenu.IsOpen = false;
 
         if (_isCreated)
         {
@@ -263,13 +250,6 @@ public sealed class SystemTrayManager : IDisposable
         public IntPtr hBalloonIcon;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct PointApi
-    {
-        public int X;
-        public int Y;
-    }
-
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool Shell_NotifyIconW(int dwMessage, ref NotifyIconData lpData);
@@ -281,10 +261,6 @@ public sealed class SystemTrayManager : IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr hIcon);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out PointApi lpPoint);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);

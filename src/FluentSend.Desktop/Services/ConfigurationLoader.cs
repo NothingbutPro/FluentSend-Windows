@@ -9,12 +9,19 @@ internal sealed record VoiceDesktopOptions(SelectionShortcut? Shortcut, bool Sto
 internal static class ConfigurationLoader
 {
     public static (BackendSettings Backend, SelectionShortcut? Shortcut, VoiceDesktopOptions Voice) Load()
+        => Load(AppContext.BaseDirectory, Environment.GetEnvironmentVariable("FLUENTSEND_DEV_BACKEND_URL"));
+
+    internal static (BackendSettings Backend, SelectionShortcut? Shortcut, VoiceDesktopOptions Voice) Load(
+        string directory, string? environmentOverride)
     {
         try
         {
-            var path = Path.Combine(AppContext.BaseDirectory, "appsettings.json");
-            var json = File.Exists(path) ? File.ReadAllText(path) : "{}";
-            var backend = BackendSettings.Load(json, Environment.GetEnvironmentVariable("FLUENTSEND_DEV_BACKEND_URL"));
+            var path = Path.Combine(directory, "appsettings.json");
+            string json;
+            try { json = File.ReadAllText(path); }
+            catch (FileNotFoundException) { json = ReadDefaults(); }
+            catch (DirectoryNotFoundException) { json = ReadDefaults(); }
+            var backend = BackendSettings.Load(json, environmentOverride);
             var (rewrite, voice) = ParseOptions(json);
             return (backend, rewrite, voice);
         }
@@ -23,6 +30,13 @@ internal static class ConfigurationLoader
             return (new(null, "Development configuration could not be read. Mock rewriting is still available."),
                 null, new(null, false, false));
         }
+    }
+
+    private static string ReadDefaults()
+    {
+        using var stream = typeof(ConfigurationLoader).Assembly.GetManifestResourceStream("FluentSend.DefaultAppSettings.json")!;
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 
     internal static (SelectionShortcut? Rewrite, VoiceDesktopOptions Voice) ParseOptions(string json)

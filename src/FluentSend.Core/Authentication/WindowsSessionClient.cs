@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentSend.Core.Rewrite;
@@ -36,16 +35,22 @@ public class WindowsApiException(string message, int? httpStatus = null, string?
 
 public enum PairingProgress { Connecting, WaitingForApproval, ConnectionLost, Approved }
 
+public enum WindowsSessionStatus { Unpaired, PendingValidation, Active, Unavailable, RePairRequired }
+
 public sealed record BackendFailure(string Method, string EndpointPath, int? HttpStatus,
     string ErrorCode, long ElapsedMilliseconds);
 
-public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStore store, string appVersion,
-    TimeProvider? clock = null) : IRewriteService, ISpeechTranscriptionClient
+public sealed partial class WindowsSessionClient(HttpClient http, IRefreshCredentialStore store, string appVersion,
+    TimeProvider? clock = null, string? buildVersion = null) : IRewriteService, ISpeechTranscriptionClient
 {
     private const string PairingPath = "/api/v1/pairing/sessions";
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly string _appVersion = appVersion;
+    private readonly string _buildVersion = buildVersion ?? appVersion;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _operationGate = new(1, 1);
+    private CancellationTokenSource? _sessionLifetime;
     private RefreshCredential? _refresh;
     private string? _accessToken;
     private DateTimeOffset _accessExpiresAt;
@@ -54,12 +59,18 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
     public event Action? StateChanged;
     public event Action<BackendFailure>? RequestFailed;
     public bool HasSession => _refresh is not null;
+    public WindowsSessionStatus SessionStatus { get; private set; }
     public int? SharedCreditsRemaining { get; private set; }
 
     public void LoadSavedSession()
     {
         if (_loaded) return;
         _refresh = store.Load();
+        if (_refresh is not null)
+        {
+            _sessionLifetime = new();
+            SessionStatus = WindowsSessionStatus.PendingValidation;
+        }
         _loaded = true;
         StateChanged?.Invoke();
     }
@@ -165,7 +176,7 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
             try
             {
                 tokens = await SendAsync<TokenResponse>(HttpMethod.Post, $"{path}/exchange", CancellationToken.None,
-                    body: new { pairing_secret = pairing.PairingSecret, app_version = appVersion });
+                    body: new { pairing_secret = pairing.PairingSecret, app_version = _appVersion });
             }
             catch (ApiFailure error) when (error.Status is null)
             {
@@ -198,109 +209,184 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
         object body = isTranslate
             ? new { raw_text = request.Text, tone, save_history = false, client_request_id = Guid.NewGuid().ToString("D"), output_language = request.Language!.ToLowerInvariant(), language_mode = "translate" }
             : new { raw_text = request.Text, tone, save_history = false, client_request_id = Guid.NewGuid().ToString("D") };
-        return await WithSessionAsync(async bearer =>
+        var result = await WithSessionAsync(async (bearer, stop) =>
         {
-            var result = await SendAsync<RewriteResponse>(HttpMethod.Post, "/api/v1/ai/rewrite", cancellationToken,
+            var response = await SendAsync<RewriteResponse>(HttpMethod.Post, "/api/v1/ai/rewrite", stop,
                 body: body, bearer: bearer);
-            if (string.IsNullOrWhiteSpace(result.OutputText)) throw InvalidResponse();
-            SharedCreditsRemaining = result.QuotaRemaining ?? result.CloudRemaining;
-            StateChanged?.Invoke();
-            return new RewriteResult(result.OutputText, false);
-        }, cancellationToken);
+            if (string.IsNullOrWhiteSpace(response.OutputText)) throw InvalidResponse();
+            return response;
+        }, cancellationToken, response => UpdateSessionState(SessionStatus, response.QuotaRemaining ?? response.CloudRemaining));
+        return new RewriteResult(result.OutputText!, false);
     }
 
-    public async Task<VoiceTranscription> TranscribeAsync(VoiceClip clip, VoiceLanguage language,
-        CancellationToken cancellationToken = default)
-    {
-        if (clip.Pcm16Mono.Length < VoiceClip.MinimumBytes)
-            throw new WindowsApiException("Record between 0.3 and 30 seconds of audio.");
-        var languageCode = language switch
-        {
-            VoiceLanguage.Auto => "auto",
-            VoiceLanguage.English => "en",
-            VoiceLanguage.Hindi => "hi",
-            VoiceLanguage.Hinglish => "hinglish",
-            _ => throw new WindowsApiException("Choose a supported transcription language.")
-        };
-        var id = Guid.NewGuid().ToString("D");
-        var wav = clip.ToWave(); // A 30-second PCM16 clip plus its header fits below 1 MB.
-        try
-        {
-            var result = await WithSessionAsync(bearer => SendAsync<TranscriptionResponse>(HttpMethod.Post,
-                "/api/v1/voice/transcribe", cancellationToken, bearer: bearer, content: CreateUpload), cancellationToken);
-            if (string.IsNullOrWhiteSpace(result.Transcript) || result.Charged is null) throw InvalidResponse();
-            var provider = result.SttProvider switch { "deepinfra" or "sarvam" or "openai" => result.SttProvider, _ => "unknown" };
-            return new(result.Transcript, provider, result.SttLatencyMs, result.Charged.Value);
-        }
-        finally { CryptographicOperations.ZeroMemory(wav); }
-
-        MultipartFormDataContent CreateUpload()
-        {
-            var upload = new MultipartFormDataContent();
-            var audio = new ByteArrayContent(wav);
-            audio.Headers.ContentType = new("audio/wav");
-            upload.Add(audio, "audio", "mic.wav");
-            upload.Add(new StringContent(languageCode), "language");
-            upload.Add(new StringContent(id), "client_request_id");
-            return upload;
-        }
-    }
-
-    private async Task<T> WithSessionAsync<T>(Func<string?, Task<T>> send, CancellationToken cancellationToken)
+    public async Task<WindowsSessionStatus> ValidateSessionAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
             LoadSavedSession();
-            if (!HasSession) throw PairRequired();
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_accessToken is null || _accessExpiresAt <= _clock.GetUtcNow().AddSeconds(30))
-                await RefreshAsync();
-            cancellationToken.ThrowIfCancellationRequested();
+            if (HasSession)
+            {
+                try { await ValidateCurrentSessionAsync(cancellationToken); }
+                catch (WindowsApiException) { /* SessionStatus reports rejection or unavailable validation. */ }
+            }
+            return SessionStatus;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<T> WithSessionAsync<T>(Func<string, CancellationToken, Task<T>> send,
+        CancellationToken cancellationToken, Action<T>? applyResult = null, bool retryOnlyKnownAuthFailure = false)
+    {
+        CancellationTokenSource operation;
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            LoadSavedSession();
+            var lifetime = _sessionLifetime ?? throw SessionRequired();
+            operation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
+        }
+        finally { _gate.Release(); }
+
+        using (operation)
+        {
+            var stop = operation.Token;
             try
             {
-                return await send(_accessToken);
+                await _operationGate.WaitAsync(stop);
+                try
+                {
+                    var bearer = await GetAccessTokenAsync(stop);
+                    T result;
+                    try { result = await send(bearer, stop); }
+                    catch (ApiFailure error) when (error.Status == HttpStatusCode.Unauthorized &&
+                        (!retryOnlyKnownAuthFailure || IsKnownAccessRejection(error)))
+                    {
+                        bearer = await GetAccessTokenAsync(stop, bearer);
+                        try { result = await send(bearer, stop); }
+                        catch (ApiFailure retryError) when (IsKnownAccessRejection(retryError))
+                        {
+                            // Revocation can race a successful refresh. Confirm it without sending the payload again.
+                            await GetAccessTokenAsync(stop, bearer);
+                            throw;
+                        }
+                    }
+                    await ApplyAuthenticatedResultAsync(() => applyResult?.Invoke(result), stop);
+                    return result;
+                }
+                catch (ApiFailure error) when (error.IsQuotaExceeded)
+                {
+                    await ApplyAuthenticatedResultAsync(() => UpdateSessionState(SessionStatus, error.CreditsRemaining), stop);
+                    throw new WindowsApiException(error.Message, error.HttpStatus, error.ErrorCode);
+                }
+                finally { _operationGate.Release(); }
             }
-            catch (ApiFailure error) when (error.Status == HttpStatusCode.Unauthorized)
+            catch (OperationCanceledException) when (stop.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                _accessToken = null;
-                cancellationToken.ThrowIfCancellationRequested();
-                await RefreshAsync();
-                cancellationToken.ThrowIfCancellationRequested();
-                return await send(_accessToken);
+                throw RevokedSession();
             }
-        }
-        catch (ApiFailure error) when (error.IsQuotaExceeded)
-        {
-            SharedCreditsRemaining = error.CreditsRemaining;
-            StateChanged?.Invoke();
-            throw new WindowsApiException("Your account is out of shared rewrite credits.");
-        }
-        finally
-        {
-            _gate.Release();
+            catch (WindowsApiException error) when (error.ErrorCode == "session_revoked" && cancellationToken.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancellationToken);
+            }
         }
     }
 
-    private async Task RefreshAsync()
+    private static bool IsKnownAccessRejection(ApiFailure error) =>
+        error.Status == HttpStatusCode.Unauthorized && error.Code is ("invalid_auth_token" or "missing_auth_token");
+
+    private async Task ApplyAuthenticatedResultAsync(Action update, CancellationToken cancellationToken)
     {
-        var credential = _refresh ?? throw PairRequired();
-        // Once a refresh starts, keep its rotated credential even if the rewrite is cancelled.
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            update();
+        }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken, string? rejectedToken = null)
+    {
+        await _gate.WaitAsync(cancellationToken);
+        try { return await ValidateCurrentSessionAsync(cancellationToken, rejectedToken); }
+        finally { _gate.Release(); }
+    }
+
+    // The auth gate serializes refresh rotation and credential changes. Provider calls run outside it
+    // so a separate Account or resume check can invalidate the session while an action is pending.
+    private async Task<string> ValidateCurrentSessionAsync(CancellationToken cancellationToken, string? rejectedToken = null)
+    {
+        var credential = _refresh ?? throw SessionRequired();
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            if (_accessToken is null || _accessExpiresAt <= _clock.GetUtcNow().AddSeconds(30) || _accessToken == rejectedToken)
+            {
+                _accessToken = null;
+                await RefreshAsync(credential);
+            }
+            else if (rejectedToken is null)
+            {
+                try
+                {
+                    var usage = await SendAsync<UsageResponse>(HttpMethod.Get, "/api/v1/usage/me", cancellationToken,
+                        bearer: _accessToken);
+                    if (usage.DeviceId != credential.DeviceId) throw InvalidResponse();
+                    UpdateSessionState(WindowsSessionStatus.Active, usage.QuotaRemaining);
+                }
+                catch (ApiFailure error) when (error.Status == HttpStatusCode.Unauthorized)
+                {
+                    // Access can expire independently of the saved refresh credential.
+                    _accessToken = null;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await RefreshAsync(credential);
+                }
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return _accessToken!;
+        }
+        catch (WindowsApiException) when (HasSession)
+        {
+            UpdateSessionState(WindowsSessionStatus.Unavailable, SharedCreditsRemaining);
+            throw;
+        }
+    }
+
+    private async Task RefreshAsync(RefreshCredential credential)
+    {
+        // Once a refresh starts, keep its rotated credential even if the caller is cancelled.
         try
         {
             var tokens = await SendAsync<TokenResponse>(HttpMethod.Post, "/api/v1/auth/refresh-session", CancellationToken.None,
-                body: new { device_id = credential.DeviceId, refresh_token = credential.RefreshToken, platform = "windows", app_version = appVersion });
+                body: new { device_id = credential.DeviceId, refresh_token = credential.RefreshToken, platform = "windows", app_version = _appVersion });
             if (tokens.DeviceId != credential.DeviceId) throw InvalidResponse();
             SaveSession(tokens);
         }
-        catch (ApiFailure error) when (error.Status == HttpStatusCode.Unauthorized)
+        catch (ApiFailure error) when (error.Status == HttpStatusCode.Unauthorized && error.Code == "invalid_refresh_session")
         {
+            var lifetime = _sessionLifetime;
+            _sessionLifetime = null;
             _accessToken = null;
+            _accessExpiresAt = default;
             _refresh = null;
+            SessionStatus = WindowsSessionStatus.RePairRequired;
             SharedCreditsRemaining = null;
-            StateChanged?.Invoke();
-            store.Clear();
-            throw PairRequired();
+            try { lifetime?.Cancel(); }
+            finally
+            {
+                try { store.Clear(); }
+                catch (Exception storageError) when (storageError is WindowsApiException or IOException or UnauthorizedAccessException)
+                {
+                    throw RevokedSession(clearFailed: true);
+                }
+                finally
+                {
+                    lifetime?.Dispose();
+                    StateChanged?.Invoke();
+                }
+            }
+            throw RevokedSession();
         }
     }
 
@@ -315,15 +401,23 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
         var credential = new RefreshCredential(tokens.DeviceId!, tokens.RefreshToken);
         store.Save(credential);
         _refresh = credential;
+        _sessionLifetime ??= new();
         _accessToken = tokens.AccessToken;
         _accessExpiresAt = _clock.GetUtcNow().AddSeconds(tokens.ExpiresInSeconds);
-        SharedCreditsRemaining = tokens.QuotaRemaining;
+        UpdateSessionState(WindowsSessionStatus.Active, tokens.QuotaRemaining);
+    }
+
+    private void UpdateSessionState(WindowsSessionStatus status, int? credits)
+    {
+        if (status == SessionStatus && credits == SharedCreditsRemaining) return;
+        SessionStatus = status;
+        SharedCreditsRemaining = credits;
         StateChanged?.Invoke();
     }
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, CancellationToken cancellationToken,
         object? body = null, string? pairingSecret = null, string? bearer = null, HttpStatusCode expectedStatus = HttpStatusCode.OK,
-        Func<HttpContent>? content = null)
+        Func<HttpContent>? content = null, Action<JsonElement>? observeResponse = null)
     {
         var started = Stopwatch.GetTimestamp();
         HttpStatusCode? status = null;
@@ -337,10 +431,11 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
             status = response.StatusCode;
             if (status != expectedStatus)
             {
-                var failure = await ReadFailureAsync(response, cancellationToken);
+                var failure = await ReadFailureAsync(response, cancellationToken, observeResponse);
                 throw Report(failure);
             }
-            return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken) ?? throw InvalidResponse();
+            return await ReadJsonAsync<T>(response.Content, cancellationToken, observeResponse)
+                ?? throw (observeResponse is null ? InvalidResponse() : new JsonException());
         }
         catch (JsonException)
         {
@@ -379,14 +474,25 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
         }
     }
 
-    private async Task<ApiFailure> ReadFailureAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private static async Task<T?> ReadJsonAsync<T>(HttpContent content, CancellationToken cancellationToken,
+        Action<JsonElement>? observeResponse)
+    {
+        if (observeResponse is null) return await content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken);
+        using var document = await content.ReadFromJsonAsync<JsonDocument>(cancellationToken);
+        if (document is null) return default;
+        observeResponse(document.RootElement);
+        return document.RootElement.Deserialize<T>(JsonOptions);
+    }
+
+    private async Task<ApiFailure> ReadFailureAsync(HttpResponseMessage response, CancellationToken cancellationToken,
+        Action<JsonElement>? observeResponse)
     {
         // Read only the known error fields. Backend message text can contain reflected input.
         var status = response.StatusCode;
         ErrorDetail? detail = null;
         try
         {
-            detail = (await response.Content.ReadFromJsonAsync<ErrorEnvelope>(JsonOptions, cancellationToken))?.Detail;
+            detail = (await ReadJsonAsync<ErrorEnvelope>(response.Content, cancellationToken, observeResponse))?.Detail;
         }
         catch (JsonException) { }
         var code = detail?.Error switch
@@ -406,6 +512,7 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
             "pairing_not_found" => "This pairing session is no longer available. Start pairing again.",
             "pairing_not_approved" => "Android approval could not be confirmed. Start pairing again.",
             "pairing_already_redeemed" => "This pairing session was already used. Check linked devices on Android.",
+            "quota_exceeded" => "Your account is out of shared rewrite credits.",
             "no_speech_detected" => "Didn’t catch any speech. Check your microphone and record again.",
             "audio_rejected" or "invalid_audio" or "empty_audio" => "The backend rejected the recording. Record a new take.",
             "audio_too_short" or "audio_too_long" => "Record between 0.3 and 30 seconds of audio.",
@@ -433,12 +540,19 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
             code == "quota_exceeded" ? detail?.QuotaRemaining : null);
     }
 
-    private static WindowsApiException PairRequired() => new("Pair this PC with your account to use live features.");
+    private WindowsApiException SessionRequired() => SessionStatus == WindowsSessionStatus.RePairRequired
+        ? RevokedSession()
+        : new("Pair this PC with your account to use live features.", errorCode: "pair_required");
+    private static WindowsApiException RevokedSession(bool clearFailed = false) => new(
+        clearFailed
+            ? "The Windows session expired or was revoked. Windows could not remove the saved credential. Pair this PC again."
+            : "The Windows session expired or was revoked. Pair this PC again to use live features.",
+        (int)HttpStatusCode.Unauthorized, "session_revoked");
     private static WindowsApiException ExpiredPairing() => new("The pairing QR expired. Start a new pairing session.");
     private static WindowsApiException PairingDeadlineReached(bool connectionLost) => connectionLost
         ? new("Connection lost. The pairing window ended before Windows could reconnect. Start pairing again.")
         : ExpiredPairing();
-    private static WindowsApiException InvalidResponse() => new("The backend returned an invalid response.");
+    private static WindowsApiException InvalidResponse() => new("The backend returned an invalid response.", errorCode: "invalid_response");
 
     private sealed class ApiFailure(HttpStatusCode? status, string code, string message, bool isTransient = false,
         TimeSpan? retryAfter = null, int? creditsRemaining = null)
@@ -478,19 +592,17 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
         public int? QuotaRemaining { get; init; }
     }
 
+    private sealed class UsageResponse
+    {
+        public string? DeviceId { get; init; }
+        public int? QuotaRemaining { get; init; }
+    }
+
     private sealed class RewriteResponse
     {
         public string? OutputText { get; init; }
         public int? QuotaRemaining { get; init; }
         public int? CloudRemaining { get; init; }
-    }
-
-    private sealed class TranscriptionResponse
-    {
-        public string? Transcript { get; init; }
-        public string? SttProvider { get; init; }
-        public int? SttLatencyMs { get; init; }
-        public bool? Charged { get; init; }
     }
 
     private sealed class ErrorEnvelope

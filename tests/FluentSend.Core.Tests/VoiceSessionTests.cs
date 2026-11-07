@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
 using FluentSend.Core.Voice;
@@ -7,6 +8,82 @@ namespace FluentSend.Core.Tests;
 
 public sealed class VoiceSessionTests
 {
+    [Fact]
+    public async Task Waveform_shows_recent_pcm_peaks_only_while_recording()
+    {
+        var microphone = new TestMicrophone();
+        var model = new VoiceSession(microphone, null, new Clipboard());
+        var levels = new float[VoiceSession.WaveformBarCount];
+        var packet = new byte[640]; // 20 ms of 16 kHz mono PCM
+        var recording = model.RecordAsync();
+        BinaryPrimitives.WriteInt16LittleEndian(packet, -8192);
+        microphone.WriteMeterPacket(packet.AsSpan(0, 320));
+        microphone.WriteMeterPacket(packet.AsSpan(320));
+        BinaryPrimitives.WriteInt16LittleEndian(packet, short.MinValue);
+        microphone.WriteMeterPacket(packet);
+        microphone.WriteMeterPacket(new byte[640]);
+
+        model.CopyWaveformLevels(levels);
+
+        Assert.All(levels[..^3], level => Assert.Equal(0f, level));
+        Assert.Equal(new[] { 0.25f, 1f, 0f }, levels[^3..]);
+        model.Stop();
+        microphone.WriteMeterPacket(packet);
+        model.CopyWaveformLevels(levels);
+        Assert.All(levels, level => Assert.Equal(0f, level));
+        await recording;
+
+        recording = model.RecordAsync();
+        model.CopyWaveformLevels(levels);
+        Assert.All(levels, level => Assert.Equal(0f, level));
+        model.Cancel();
+        await recording;
+    }
+
+    [Fact]
+    public async Task Microphone_failure_allows_an_explicit_new_recording()
+    {
+        var microphone = new TestMicrophone(VoiceFailure.DeviceUnavailable);
+        var speech = new Speech();
+        var model = new VoiceSession(microphone, speech, new Clipboard());
+        model.SetLiveAvailable(true);
+
+        await model.RecordAsync();
+
+        Assert.True(model.CanRetryRecording);
+        Assert.Equal(1, microphone.Starts);
+        var retry = model.RetryRecordingAsync();
+        Assert.Equal(VoiceState.Recording, model.State);
+        Assert.False(model.CanRetryRecording);
+        model.Stop();
+        await retry;
+        Assert.Equal(2, microphone.Starts);
+        Assert.Equal(VoiceState.Captured, model.State);
+        Assert.Equal(0, speech.Calls);
+        model.Cancel();
+    }
+
+    [Fact]
+    public async Task Failed_upload_discards_audio_and_cannot_be_retried()
+    {
+        var microphone = new TestMicrophone();
+        var speech = new Speech(Task.FromException<VoiceTranscription>(new HttpRequestException()));
+        var model = new VoiceSession(microphone, speech, new Clipboard(), transcribeOnStop: true);
+        model.SetLiveAvailable(true);
+        var recording = model.RecordAsync();
+        model.Stop();
+        await recording;
+
+        Assert.Equal(VoiceState.Error, model.State);
+        Assert.False(model.CanRetryRecording);
+        Assert.False(model.CanTranscribe);
+        Assert.All(microphone.Buffer, value => Assert.Equal(0, value));
+        await model.RetryRecordingAsync();
+        await model.TranscribeAsync();
+        Assert.Equal(1, microphone.Starts);
+        Assert.Equal(1, speech.Calls);
+    }
+
     [Fact]
     public async Task Explicit_stop_can_transcribe_once_and_preserves_exact_raw_text()
     {
@@ -103,7 +180,7 @@ public sealed class VoiceSessionTests
         model.Transcript = "Edited fixture";
         model.CopyTranscript();
         Assert.Equal("Edited fixture", clipboard.Value);
-        Assert.Contains("Hindi · HTTP 200 · deepinfra · charged=false", model.TranscriptionDiagnostic);
+        Assert.Contains("Provider 42 ms", model.TranscriptionDiagnostic);
     }
 
     [Fact]
@@ -175,6 +252,7 @@ public sealed class VoiceSessionTests
         model.Stop();
         await pending;
         Assert.Equal(VoiceState.Error, model.State);
+        Assert.True(model.CanRetryRecording);
         Assert.Empty(model.Transcript);
         Assert.All(microphone.Buffer, value => Assert.Equal(0, value));
     }
@@ -209,14 +287,25 @@ public sealed class VoiceSessionTests
 
     private sealed class TestMicrophone(VoiceFailure? failure = null, int sampleLength = VoiceClip.MinimumBytes) : IMicrophoneCapture
     {
+        private Action<ReadOnlySpan<byte>>? _observePcm;
+
         public byte[] Buffer { get; } = Enumerable.Repeat((byte)1, VoiceClip.MinimumBytes).ToArray();
         public int Starts { get; private set; }
         public string? DefaultInputName() => "Test microphone";
 
+        public Task<VoiceClip> RecordAsync(Action<string> started, Action<ReadOnlySpan<byte>> observePcm,
+            CancellationToken stop)
+        {
+            _observePcm = observePcm;
+            return RecordAsync(started, stop);
+        }
+
+        public void WriteMeterPacket(ReadOnlySpan<byte> pcm) => _observePcm?.Invoke(pcm);
+
         public async Task<VoiceClip> RecordAsync(Action<string> started, CancellationToken stop)
         {
             Starts++;
-            if (failure is { } error) throw new VoiceCaptureException(error);
+            if (Starts == 1 && failure is { } error) throw new VoiceCaptureException(error);
             started("Test microphone");
             try { await Task.Delay(Timeout.InfiniteTimeSpan, stop); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }

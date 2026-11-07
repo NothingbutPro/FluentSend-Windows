@@ -106,6 +106,10 @@ public sealed class WindowsSessionTests
                         Assert.Equal(Secret, body.RootElement.GetProperty("pairing_secret").GetString());
                     return Tokens("access", "refresh");
                 case 4:
+                    Assert.Equal("/api/v1/usage/me", request.RequestUri!.AbsolutePath);
+                    Assert.Equal("Bearer access", request.Headers.Authorization!.ToString());
+                    return Json(HttpStatusCode.OK, new { device_id = DeviceId, quota_remaining = 8 });
+                case 5:
                     Assert.Equal("/api/v1/ai/rewrite", request.RequestUri!.AbsolutePath);
                     Assert.Equal("Bearer access", request.Headers.Authorization!.ToString());
                     using (var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync()))
@@ -134,7 +138,7 @@ public sealed class WindowsSessionTests
         Assert.False(result.IsMock);
         Assert.Equal("Draft.", result.Text);
         Assert.Equal(7, session.SharedCreditsRemaining);
-        Assert.Equal(4, calls);
+        Assert.Equal(5, calls);
     }
 
     [Fact]

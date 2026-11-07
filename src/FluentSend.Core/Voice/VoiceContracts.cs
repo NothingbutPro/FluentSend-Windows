@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using FluentSend.Core.Authentication;
 
 namespace FluentSend.Core.Voice;
 
@@ -56,13 +57,27 @@ public interface IMicrophoneCapture
     string? DefaultInputName();
     // The caller owns the returned PCM and disposes it. Stop requests end capture and return the available frames.
     Task<VoiceClip> RecordAsync(Action<string> started, CancellationToken stop);
+
+    // Capture implementations may report complete PCM frames synchronously while recording.
+    Task<VoiceClip> RecordAsync(Action<string> started, Action<ReadOnlySpan<byte>> observePcm, CancellationToken stop)
+        => RecordAsync(started, stop);
 }
 
 public enum VoiceLanguage { Auto, English, Hindi, Hinglish }
 
 public sealed record VoiceTranscription(string Text, string Provider, int? ProviderLatencyMs, bool Charged)
 {
+    internal VoiceTranscriptionDiagnostic? Diagnostic { get; init; }
     public override string ToString() => nameof(VoiceTranscription);
+}
+
+internal sealed record VoiceTranscriptionDiagnostic(int? HttpStatus, string? ErrorCode,
+    IReadOnlyList<string> ResponseFields, string BuildVersion);
+
+internal sealed class VoiceTranscriptionException(string message, VoiceTranscriptionDiagnostic diagnostic)
+    : WindowsApiException(message, diagnostic.HttpStatus, diagnostic.ErrorCode)
+{
+    public VoiceTranscriptionDiagnostic Diagnostic { get; } = diagnostic;
 }
 
 public interface ISpeechTranscriptionClient

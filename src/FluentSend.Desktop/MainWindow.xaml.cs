@@ -11,6 +11,7 @@ using FluentSend.Core.Configuration;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
 using FluentSend.Desktop.Services;
+using Microsoft.Win32;
 using QRCoder;
 
 namespace FluentSend.Desktop;
@@ -18,6 +19,7 @@ namespace FluentSend.Desktop;
 public partial class MainWindow : Window
 {
     private static readonly int WmShowApp = RegisterWindowMessage("Voxora_ShowApp_SingleInstance");
+    private static readonly int WmTaskbarCreated = RegisterWindowMessage("TaskbarCreated");
 
     private readonly RewriteViewModel _model;
     private readonly MockRewriteOptions _mock;
@@ -33,6 +35,8 @@ public partial class MainWindow : Window
     private GlobalSelectionShortcut? _voiceHotkey;
     private QuickRewriteWindow? _quickRewrite;
     private VoiceDictationWindow? _floatingVoice;
+    private RestingBar? _restingBar;
+    private readonly FloatingVoiceBarPlacement _voicePlacement;
     private SystemTrayManager? _tray;
     private CancellationTokenSource? _selectionCancellation;
     private CancellationTokenSource? _voiceStartCancellation;
@@ -43,12 +47,18 @@ public partial class MainWindow : Window
     private bool _exchanging;
     private bool _finishingClose;
     private bool _waitingToClose;
-    private bool _sessionSaved;
-    private bool _minimizeToTray = true;
+    private readonly CancellationTokenSource _accountCheckCancellation = new();
+    private Task? _accountCheckTask;
+    private bool _checkingAccount;
+    private bool _quitRequested;
+    private bool _inTray;
+    private WindowState _lastVisibleWindowState = WindowState.Normal;
+    private readonly bool _persistBackgroundPreferences;
+    private BackgroundPreferences _background;
 
     internal MainWindow(RewriteViewModel model, MockRewriteOptions mock, BackendSettings settings,
         WindowsSessionClient? session, IClipboardService clipboard, SelectionShortcut? selectionShortcut = null,
-        string? sessionError = null, VoiceDesktopOptions? voiceOptions = null)
+        string? sessionError = null, VoiceDesktopOptions? voiceOptions = null, BackgroundPreferences? background = null)
     {
         _model = model;
         _mock = mock;
@@ -57,7 +67,11 @@ public partial class MainWindow : Window
         _clipboard = clipboard;
         _selectionShortcut = selectionShortcut;
         _voiceOptions = voiceOptions;
+        _persistBackgroundPreferences = background is not null;
+        _voicePlacement = new(persist: _persistBackgroundPreferences);
+        _background = background ?? new();
         InitializeComponent();
+        DashboardWindowBounds.Attach(this);
         DataContext = model;
         VoiceCapture.Configure(_microphone, clipboard, session, session, voiceOptions?.StopToTranscribe == true,
             voiceOptions?.EnableAccuracyQa == true);
@@ -66,18 +80,31 @@ public partial class MainWindow : Window
         {
             null => "Configure the backend URL in Settings before pairing.",
             { HasSession: true } => "This PC is paired. Live rewrites use your account’s shared credits.",
-            _ => "Scan from the signed-in Voxora app on your primary Android device."
+            _ => "Scan from the signed-in app on your primary Android device."
         });
         BackendUrlBox.Text = settings.DevelopmentUrl?.AbsoluteUri ?? "Not configured";
         ConfigurationMessage.Text = settings.Error ?? "Pairing and live rewriting use this backend.";
         if (settings.Error is not null) ConfigurationMessage.Foreground = (Brush)FindResource("Error");
         SelectionStatus.Text = "Global shortcut unavailable. Use Quick rewrite to open a draft and paste manually.";
 
+        BuildLabel.Text = $"FluentSend Windows {BuildInfo.Version}";
+        BuildDetails.Text = $"Build {BuildInfo.InformationalVersion}";
         StartupCheck.IsChecked = WindowsStartupService.IsStartupEnabled();
-        MinimizeToTrayCheck.IsChecked = _minimizeToTray;
+        MinimizeToTrayCheck.IsChecked = _background.MinimizeToTray;
+        CloseToTrayCheck.IsChecked = _background.CloseToTray;
+        RestingBarCheck.IsChecked = _background.ShowRestingBar;
+        FloatingDockChoice.ItemsSource = Enum.GetValues<FloatingVoiceBarDock>();
+        FloatingDockChoice.SelectedItem = _voicePlacement.Dock;
 
         Closed += (_, _) =>
         {
+            if (_session is not null)
+            {
+                _session.StateChanged -= SessionStateChanged;
+                _session.RequestFailed -= ShowPairingDiagnostic;
+                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            }
+            _accountCheckCancellation.Dispose();
             _hotkey?.Dispose();
             _voiceHotkey?.Dispose();
             _tray?.Dispose();
@@ -85,8 +112,9 @@ public partial class MainWindow : Window
 
         if (_session is not null)
         {
-            _session.StateChanged += UpdateSessionControls;
+            _session.StateChanged += SessionStateChanged;
             _session.RequestFailed += ShowPairingDiagnostic;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
         }
         UpdateSessionControls();
         SelectPage(RewritePage, RewriteNav);
@@ -122,14 +150,24 @@ public partial class MainWindow : Window
     private void ErrorSimulation_Changed(object sender, RoutedEventArgs e) => _mock.SimulateFailure = ErrorSimulation.IsChecked == true;
     private void MockMode_Changed(object sender, RoutedEventArgs e) => UpdateSessionControls();
 
-    private void MinimizeToTray_Changed(object sender, RoutedEventArgs e)
+    private void BackgroundPreference_Changed(object sender, RoutedEventArgs e)
     {
-        _minimizeToTray = MinimizeToTrayCheck.IsChecked == true;
+        if (!IsLoaded) return;
+        _background = new(CloseToTrayCheck.IsChecked == true, MinimizeToTrayCheck.IsChecked == true,
+            RestingBarCheck.IsChecked == true);
+        if (_persistBackgroundPreferences) _background.Save();
+        UpdateRestingBar();
     }
 
     private void Startup_Changed(object sender, RoutedEventArgs e)
     {
-        WindowsStartupService.SetStartup(StartupCheck.IsChecked == true);
+        if (IsLoaded && !WindowsStartupService.SetStartup(StartupCheck.IsChecked == true))
+            StartupCheck.IsChecked = WindowsStartupService.IsStartupEnabled();
+    }
+
+    private void FloatingDock_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (FloatingDockChoice.SelectedItem is FloatingVoiceBarDock dock) _voicePlacement.Dock = dock;
     }
 
     private void PauseShortcuts_Changed(object sender, RoutedEventArgs e)
@@ -185,20 +223,75 @@ public partial class MainWindow : Window
     {
         var mockMode = MockMode.IsChecked == true;
         var hasSession = _session?.HasSession == true;
-        if (_sessionSaved && !hasSession)
-            PairingReason.Text = "The Windows session expired or was revoked. Start pairing again.";
-        _sessionSaved = hasSession;
+        var status = _session?.SessionStatus ?? WindowsSessionStatus.Unpaired;
+        var disconnected = status == WindowsSessionStatus.RePairRequired;
         var rewriteService = mockMode ? _mockService : hasSession ? _session : null;
         _model.SetMode(rewriteService, mockMode);
         _quickRewrite?.Model.SetMode(rewriteService, mockMode);
         VoiceCapture.SetLiveAvailable(hasSession && !mockMode);
         _floatingVoice?.SetLiveAvailable(hasSession && !mockMode);
+        if (disconnected)
+        {
+            VoiceCapture.CancelRecording();
+            _floatingVoice?.ShowDisconnected();
+        }
         PairStart.IsEnabled = _session is not null && !hasSession && _pairing is null;
+        PairStart.Content = disconnected ? "Pair again" : "Start pairing";
         PairCancel.IsEnabled = !_exchanging && _pairing is { IsCancellationRequested: false };
-        LiveApiStatus.Text = hasSession ? "Windows session saved." : "Pair this PC to use live rewriting.";
-        PairingHeading.Text = hasSession ? "Windows session saved" : "Pair this PC";
+        AccountCheck.Visibility = hasSession ? Visibility.Visible : Visibility.Collapsed;
+        AccountCheck.IsEnabled = !_checkingAccount;
+        PairingHeading.Text = _checkingAccount && !disconnected ? "Checking account…" : status switch
+        {
+            WindowsSessionStatus.Active => "Connected",
+            WindowsSessionStatus.PendingValidation => "Account status unknown",
+            WindowsSessionStatus.Unavailable => "Can’t verify connection",
+            WindowsSessionStatus.RePairRequired => "Disconnected",
+            _ => "Pair this PC"
+        };
+        LiveApiStatus.Text = PairingHeading.Text;
+        if (_pairing is null && status != WindowsSessionStatus.Unpaired)
+            PairingReason.Text = status switch
+            {
+                WindowsSessionStatus.Active => "This PC is connected. Live rewrites use your account’s shared credits.",
+                WindowsSessionStatus.PendingValidation => "This PC has a protected credential. Checking with the server confirms its status.",
+                WindowsSessionStatus.Unavailable => "The server could not confirm your session. Your saved session is still available. Check your connection and try again.",
+                WindowsSessionStatus.RePairRequired => "The server disconnected this PC or its session expired. Pair again to use live features.",
+                _ => PairingReason.Text
+            };
         SharedCredits.Text = _session?.SharedCreditsRemaining is int credits
             ? $"Shared credits remaining at last request: {credits:N0}" : "";
+    }
+
+    private void SessionStateChanged()
+    {
+        if (!Dispatcher.CheckAccess()) { _ = Dispatcher.InvokeAsync(SessionStateChanged); return; }
+        if (!_quitRequested) UpdateSessionControls();
+    }
+
+    private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume) _ = Dispatcher.InvokeAsync(VerifyAccount);
+    }
+
+    private void AccountCheck_Click(object sender, RoutedEventArgs e) => VerifyAccount();
+
+    private void VerifyAccount()
+    {
+        if (_quitRequested || _checkingAccount || _session?.HasSession != true) return;
+        _checkingAccount = true;
+        UpdateSessionControls();
+        _accountCheckTask = CheckAccountAsync(_session);
+    }
+
+    private async Task CheckAccountAsync(WindowsSessionClient session)
+    {
+        try { await session.ValidateSessionAsync(_accountCheckCancellation.Token); }
+        catch (OperationCanceledException) when (_accountCheckCancellation.IsCancellationRequested) { }
+        finally
+        {
+            _checkingAccount = false;
+            if (!_quitRequested) UpdateSessionControls();
+        }
     }
 
     private async void PairStart_Click(object sender, RoutedEventArgs e)
@@ -257,6 +350,8 @@ public partial class MainWindow : Window
     private void ShowPairingDiagnostic(BackendFailure failure)
     {
         if (!failure.EndpointPath.StartsWith("/api/v1/pairing/sessions", StringComparison.Ordinal)) return;
+        if (!Dispatcher.CheckAccess()) { _ = Dispatcher.InvokeAsync(() => ShowPairingDiagnostic(failure)); return; }
+        if (_quitRequested) return;
         var status = failure.HttpStatus is int code ? $"HTTP {code}" : "No HTTP response";
         PairingDiagnostic.Text = $"Last backend error · {failure.Method} {failure.EndpointPath} · {status} · {failure.ErrorCode} · {failure.ElapsedMilliseconds} ms";
     }
@@ -303,27 +398,59 @@ public partial class MainWindow : Window
             item.Background = ReferenceEquals(item, button) ? (Brush)FindResource("Interactive") : Brushes.Transparent;
             item.Foreground = (Brush)FindResource(ReferenceEquals(item, button) ? "Text" : "Secondary");
         }
+        if (ReferenceEquals(page, PairPage)) VerifyAccount();
     }
 
     public void RestoreFromTray()
     {
-        Show();
+        if (_quitRequested || _selectionClosing) return;
+        var resumed = _inTray || WindowState == WindowState.Minimized;
+        _inTray = false;
+        UpdateRestingBar();
         ShowInTaskbar = true;
         if (WindowState == WindowState.Minimized)
-            WindowState = WindowState.Normal;
+            WindowState = _lastVisibleWindowState;
+        Show();
         Activate();
-        Focus();
+        if (resumed) VerifyAccount();
+    }
+
+    internal void StartInTray()
+    {
+        _ = new WindowInteropHelper(this).EnsureHandle();
+        if (_tray?.IsAvailable == true) HideDashboardToTray();
+        else Show();
+    }
+
+    private void HideDashboardToTray()
+    {
+        if (_quitRequested) return;
+        _inTray = true;
+        _ = VoiceCapture.CancelAndDrainAsync();
+        Hide();
+        ShowInTaskbar = false;
+        UpdateRestingBar();
+    }
+
+    private void UpdateRestingBar()
+    {
+        var show = _background.ShowRestingBar && _inTray && !_quitRequested &&
+            _floatingVoice is null && _quickRewrite is null;
+        if (!show) { _restingBar?.Hide(); return; }
+
+        _restingBar ??= new(RestoreFromTray, VoiceShortcutInvoked, _voicePlacement);
+        if (!_restingBar.IsVisible) _restingBar.Show();
     }
 
     private void Window_StateChanged(object? sender, EventArgs e)
     {
-        if (WindowState == WindowState.Minimized)
-            _ = VoiceCapture.CancelAndDrainAsync();
-        if (WindowState == WindowState.Minimized && _minimizeToTray)
+        if (WindowState != WindowState.Minimized)
         {
-            Hide();
-            ShowInTaskbar = false;
+            _lastVisibleWindowState = WindowState;
+            return;
         }
+        if (_background.MinimizeToTray && _tray?.IsAvailable == true) HideDashboardToTray();
+        else _ = VoiceCapture.CancelAndDrainAsync();
     }
 
     private async void SelectionShortcutInvoked(nint foregroundWindow)
@@ -354,7 +481,8 @@ public partial class MainWindow : Window
         if (_selectionClosing || FocusQuickRewrite()) return;
         var window = new QuickRewriteWindow(new RewriteViewModel(null, _clipboard), selection, ShowFullWorkspace);
         _quickRewrite = window;
-        window.Closed += (_, _) => _quickRewrite = null;
+        window.Closed += (_, _) => { _quickRewrite = null; UpdateRestingBar(); };
+        UpdateRestingBar();
         UpdateSessionControls();
         window.Show();
         window.Activate();
@@ -373,7 +501,15 @@ public partial class MainWindow : Window
     private async void VoiceShortcutInvoked(nint foregroundWindow)
     {
         if (_selectionClosing || _voiceOptions is not { } options) return;
-        if (_floatingVoice is { } active) { active.ShortcutInvoked(); return; }
+        if (_floatingVoice is { } active)
+        {
+            if (!active.CanReplaceWithNewTake || foregroundWindow == new WindowInteropHelper(active).Handle)
+            {
+                active.ShortcutInvoked();
+                return;
+            }
+            active.Close();
+        }
         if (_voiceStartCancellation is not null || VoiceCapture.IsBusy) return;
 
         using var cancellation = new CancellationTokenSource();
@@ -386,11 +522,12 @@ public partial class MainWindow : Window
                 : new(SelectionCaptureStatus.Unavailable);
             if (cancellation.IsCancellationRequested || _selectionClosing) return;
             live = _session?.HasSession == true && MockMode.IsChecked != true;
-            var window = new VoiceDictationWindow(_voiceTargetCapture, target, _microphone, _session, _clipboard, options, live);
+            var window = new VoiceDictationWindow(_voiceTargetCapture, target, _microphone, _session, _clipboard,
+                options, live, _voicePlacement, foregroundWindow);
             _floatingVoice = window;
-            window.Closed += (_, _) => _floatingVoice = null;
+            window.Closed += (_, _) => { _floatingVoice = null; UpdateRestingBar(); };
+            UpdateRestingBar();
             window.Show();
-            window.Activate();
             await window.BeginAsync();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -420,6 +557,13 @@ public partial class MainWindow : Window
         RewriteContent.Margin = compact ? new Thickness(24, 26, 24, 28) : new Thickness(34, 30, 34, 28);
     }
 
+    internal void RequestQuit()
+    {
+        if (_quitRequested) return;
+        _quitRequested = true;
+        Close();
+    }
+
     private async void Window_Closing(object? sender, CancelEventArgs e)
     {
         if (_finishingClose) return;
@@ -428,14 +572,24 @@ public partial class MainWindow : Window
             e.Cancel = true;
             return;
         }
+        if (!_quitRequested && _background.CloseToTray && _tray?.IsAvailable == true)
+        {
+            e.Cancel = true;
+            _ = Dispatcher.InvokeAsync(HideDashboardToTray);
+            return;
+        }
+        _quitRequested = true;
         _selectionClosing = true;
+        _restingBar?.Close();
+        _restingBar = null;
         _selectionCancellation?.Cancel();
         _voiceStartCancellation?.Cancel();
+        _accountCheckCancellation.Cancel();
         var closeQuick = _quickRewrite?.CloseForShutdownAsync() ?? Task.CompletedTask;
         var closeDictation = _floatingVoice?.CloseForShutdownAsync() ?? Task.CompletedTask;
         var stopVoice = VoiceCapture.CancelAndDrainAsync();
         var pending = Task.WhenAll(_rewriteTasks.Append(_pairingTask ?? Task.CompletedTask)
-            .Append(closeQuick).Append(closeDictation).Append(stopVoice));
+            .Append(_accountCheckTask ?? Task.CompletedTask).Append(closeQuick).Append(closeDictation).Append(stopVoice));
         _model.Cancel();
         _pairing?.Cancel();
         if (pending.IsCompleted) return;
@@ -471,7 +625,7 @@ public partial class MainWindow : Window
                 RestoreFromTray();
                 SelectPage(DevelopmentPage, DevelopmentNav);
             },
-            onExit: Close,
+            onExit: RequestQuit,
             onTogglePauseShortcuts: () => SetShortcutsPaused(_hotkey is not null ? !_hotkey.IsPaused : !(PauseShortcutsCheck.IsChecked == true)));
 
         if (_selectionShortcut is not null)
@@ -506,6 +660,11 @@ public partial class MainWindow : Window
             RestoreFromTray();
             handled = true;
             return IntPtr.Zero;
+        }
+        if (msg == WmTaskbarCreated)
+        {
+            _tray?.RestoreIcon();
+            if (_inTray && _tray?.IsAvailable != true) RestoreFromTray();
         }
         return IntPtr.Zero;
     }

@@ -12,18 +12,21 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
     IClipboardService clipboard, IRewriteService? polish = null, TimeSpan? recordingLimit = null,
     bool transcribeOnStop = false) : INotifyPropertyChanged
 {
+    public const int WaveformBarCount = VoiceWaveform.BarCount;
     private readonly TimeSpan _limit = recordingLimit ?? TimeSpan.FromSeconds(VoiceClip.MaxSeconds);
     private Recording? _recording;
     private VoiceClip? _clip;
     private CancellationTokenSource? _processing;
     private TimeSpan _duration;
     private bool _liveAvailable;
+    private bool _captureFailed;
     private string _transcript = "";
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public VoiceState State { get; private set; }
     public bool IsRecording => State == VoiceState.Recording;
     public bool CanStart => _recording is null && _processing is null;
+    public bool CanRetryRecording => CanStart && State == VoiceState.Error && _captureFailed;
     public bool CanStop => _recording is { StopRequested: false };
     public bool CanChooseLanguage => CanStart || CanStop;
     public bool CanCancel => _recording is { Discard: false } || _clip is not null ||
@@ -66,6 +69,16 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
         Notify();
     }
 
+    public Task RetryRecordingAsync() => CanRetryRecording ? RecordAsync() : Task.CompletedTask;
+
+    // Copy recent normalized levels in chronological order, padding unused bars with zeros.
+    public void CopyWaveformLevels(Span<float> destination)
+    {
+        destination.Clear();
+        if (IsRecording && _recording is { } recording)
+            recording.Waveform.CopyLevels(destination);
+    }
+
     public async Task RecordAsync()
     {
         if (!CanStart) return;
@@ -74,6 +87,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
         var recording = new Recording(cancellation);
         var context = SynchronizationContext.Current;
         _recording = recording;
+        _captureFailed = false;
         _duration = TimeSpan.Zero;
         _transcript = "";
         RawTranscript = "";
@@ -91,7 +105,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
                     Started(name);
                 else
                     context.Post(_ => Started(name), null);
-            }, cancellation.Token);
+            }, recording.Waveform.Observe, cancellation.Token);
             recording.Clock.Stop();
             if (recording.Discard) return;
             if (captured.Pcm16Mono.Length < VoiceClip.MinimumBytes)
@@ -108,7 +122,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
             {
                 _clip = captured;
                 captured = null;
-                Message = limit + "Recording ready. Choose Transcribe to send it to Voxora for speech recognition.";
+                Message = limit + "Recording ready. Choose Transcribe to send it to FluentSend for speech recognition.";
             }
             else
             {
@@ -144,6 +158,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
                 State = VoiceState.Cancelled;
                 Message = "Recording cancelled. Audio discarded.";
             }
+            _captureFailed = State == VoiceState.Error;
             _recording = null;
             Notify();
         }
@@ -176,12 +191,9 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
                 var result = await transcription.TranscribeAsync(clip, language, stop);
                 stop.ThrowIfCancellationRequested();
                 RawTranscript = _transcript = result.Text;
-                var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                var providerTime = result.ProviderLatencyMs is int ms ? $" · Provider {ms} ms" : "";
-                var charged = result.Charged ? "true" : "false";
                 Message = "Transcript ready. Review it before copying.";
-                TranscriptionDiagnostic = $"{language} · HTTP 200 · {result.Provider} · charged={charged} · End-to-end {elapsed} ms{providerTime}";
-            });
+                TranscriptionDiagnostic = FormatDiagnostic(result.Diagnostic, started, result.ProviderLatencyMs);
+            }, started);
         }
     }
 
@@ -198,7 +210,25 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
         });
     }
 
-    private async Task ProcessAsync(string status, VoiceState failureState, Func<CancellationToken, Task> process)
+    private static string FormatDiagnostic(VoiceTranscriptionDiagnostic? diagnostic, long started, int? providerLatency = null)
+    {
+        var parts = new List<string>();
+        if (diagnostic?.HttpStatus is int status) parts.Add($"HTTP {status}");
+        if (diagnostic?.ErrorCode is { } errorCode) parts.Add(errorCode);
+        if (diagnostic is { } response)
+        {
+            if (response.ResponseFields.Count > 0)
+                parts.Add($"Fields {string.Join(", ", response.ResponseFields)}");
+            parts.Add($"Build {response.BuildVersion}");
+        }
+        var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        parts.Add($"End-to-end {elapsed} ms");
+        if (providerLatency is >= 0) parts.Add($"Provider {providerLatency} ms");
+        return string.Join(" · ", parts);
+    }
+
+    private async Task ProcessAsync(string status, VoiceState failureState, Func<CancellationToken, Task> process,
+        long? transcriptionStarted = null)
     {
         using var cancellation = new CancellationTokenSource();
         _processing = cancellation;
@@ -214,6 +244,12 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
         {
             State = failureState == VoiceState.Preview ? VoiceState.Preview : VoiceState.Cancelled;
             Message = failureState == VoiceState.Preview ? "Polish cancelled. Transcript kept." : "Transcription cancelled. Audio discarded.";
+        }
+        catch (VoiceTranscriptionException error) when (transcriptionStarted is long started)
+        {
+            State = failureState;
+            Message = error.Message;
+            TranscriptionDiagnostic = FormatDiagnostic(error.Diagnostic, started);
         }
         catch (WindowsApiException error)
         {
@@ -293,6 +329,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
     {
         public CancellationTokenSource Cancellation { get; } = cancellation;
         public Stopwatch Clock { get; } = new();
+        public VoiceWaveform Waveform { get; } = new();
         public bool StopRequested { get; set; }
         public long StoppedAt { get; set; }
         public bool Discard { get; set; }

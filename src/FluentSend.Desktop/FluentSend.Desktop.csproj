@@ -7,8 +7,9 @@
     <RootNamespace>FluentSend.Desktop</RootNamespace>
     <Product>FluentSend</Product>
     <Description>FluentSend Windows desktop client</Description>
-    <Version>0.1.0</Version>
+    <Version>0.1.2</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/FluentSend-App-Icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="QRCoder" Version="1.7.0" />
@@ -16,5 +17,8 @@
     <InternalsVisibleTo Include="FluentSend.Desktop.SmokeTests" />
     <ProjectReference Include="../FluentSend.Core/FluentSend.Core.csproj" />
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="appsettings.json" LogicalName="FluentSend.DefaultAppSettings.json" />
+    <Resource Include="Assets/FluentSend-App-Icon.ico" />
+    <Resource Include="Assets/FluentSend-Logo.png" />
   </ItemGroup>
 </Project>

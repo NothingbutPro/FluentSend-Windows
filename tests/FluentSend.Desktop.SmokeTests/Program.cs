@@ -3,11 +3,13 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -56,6 +58,8 @@ internal static class Program
     private static async Task RunAsync()
     {
         CheckProtectedCredentials();
+        await DashboardWindowBoundsChecks.RunAsync(Check);
+        await FloatingVoiceBarPlacementChecks.RunAsync(Check);
         await SelectionCaptureChecks.RunAsync();
         Check(true, "Selection capture rejects missing or timed-out targets and redacts results");
         Check(SelectionShortcut.Parse(null)?.DisplayName == "Ctrl+Shift+F2", "The default shortcut avoids AltGr typing chords");
@@ -63,6 +67,10 @@ internal static class Program
         Check(SelectionShortcut.Parse("Ctrl+C") is null && SelectionShortcut.Parse("Ctrl+Alt+F12") is null,
             "Common editing commands and the reserved debugger key cannot be registered as shortcuts");
         var defaults = ConfigurationLoader.ParseOptions("{}");
+        var installedDefaults = ConfigurationLoader.Load(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")), null);
+        Check(installedDefaults.Backend.DevelopmentUrl?.Host == "fluentsend-backend.onrender.com" &&
+              installedDefaults.Voice.Shortcut?.DisplayName == "Ctrl+Shift+F9",
+            "A missing installed configuration uses the embedded backend and dictation defaults");
         var configured = ConfigurationLoader.ParseOptions("""
             {"VoiceShortcut":"Shift+Ctrl+F8","VoiceStopToTranscribe":true,"EnableVoiceAccuracyQa":true}
             """);
@@ -73,6 +81,8 @@ internal static class Program
             "Dictation configuration keeps cloud submission and accuracy QA opt-in");
         await CheckQuickRewriteAsync();
         await CheckFloatingDictationAsync();
+        await CheckAccountStatusAsync();
+        await CheckHiddenDashboardHotkeyAsync();
         var bindingErrors = new BindingErrors();
         PresentationTraceSources.DataBindingSource.Listeners.Add(bindingErrors);
         PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Warning;
@@ -251,9 +261,106 @@ internal static class Program
         window.RestoreFromTray();
         await Drain();
         Check(window.IsVisible && window.WindowState == WindowState.Normal, "Restoring from tray recovers normal window state");
+        foreach (var assistant in Application.Current.Windows.OfType<QuickRewriteWindow>().ToArray()) assistant.Close();
+        window.WindowState = WindowState.Maximized;
+        window.Close();
+        await Drain();
+        Check(!window.IsVisible && Application.Current.Windows.OfType<MainWindow>().Contains(window),
+            "Closing a background-enabled dashboard hides it without destroying the window");
+        var bar = Application.Current.Windows.OfType<RestingBar>().Single();
+        Check(bar.IsVisible && !bar.IsActive && !bar.ShowInTaskbar, "Resting bar is visible without activating or appearing in the taskbar");
+        window.RestoreFromTray();
+        Check(window.IsVisible && window.WindowState == WindowState.Maximized,
+            "Restoring the hidden dashboard preserves its maximized state");
 
         Check(bindingErrors.Errors.Count == 0, "No WPF binding errors: " + string.Join(" | ", bindingErrors.Errors));
-        window.Close();
+        window.RequestQuit();
+        await Drain();
+        Check(!Application.Current.Windows.OfType<MainWindow>().Contains(window) &&
+              !Application.Current.Windows.OfType<RestingBar>().Contains(bar), "Explicit Quit destroys the dashboard and resting bar");
+    }
+
+    private static async Task CheckAccountStatusAsync()
+    {
+        var store = new AccountFixtureStore();
+        using var backend = new AccountFixtureBackend();
+        using var http = new HttpClient(backend) { BaseAddress = new Uri("https://backend.test") };
+        var session = new WindowsSessionClient(http, store, "0.1.0");
+        session.LoadSavedSession();
+        var clipboard = new RecordingClipboard();
+        var window = new MainWindow(new(null, clipboard), new(), new(http.BaseAddress, null), session, clipboard);
+        window.Show();
+        try
+        {
+            var status = (TextBlock)window.FindName("PairingHeading")!;
+            Check(status.Text == "Account status unknown" && backend.Requests == 0,
+                "A DPAPI credential starts with an unverified Account status");
+            Click(Named<Button>(window, "Pair account"));
+            await Until(() => status.Text == "Can’t verify connection");
+            Check(backend.Requests == 1 && store.Load() is not null, "Opening Account checks validity and preserves the credential offline");
+            backend.Revoked = true;
+            Click((Button)window.FindName("AccountCheck")!);
+            await Until(() => status.Text == "Disconnected");
+            var pairAgain = (Button)window.FindName("PairStart")!;
+            Check(backend.Requests == 2 && store.Load() is null && pairAgain.IsEnabled && (string)pairAgain.Content == "Pair again",
+                "A confirmed revocation clears the credential and offers Pair again");
+        }
+        finally { window.RequestQuit(); }
+    }
+
+    private static async Task CheckHiddenDashboardHotkeyAsync()
+    {
+        var clipboard = new RecordingClipboard();
+        var options = new VoiceDesktopOptions(SelectionShortcut.Parse("Ctrl+Shift+F11"), false, false);
+        var window = new MainWindow(new(null, clipboard), new(), new(null, null), null, clipboard, voiceOptions: options);
+        window.StartInTray();
+        try
+        {
+            var handle = new WindowInteropHelper(window).Handle;
+            var status = (TextBlock)window.FindName("VoiceShortcutStatus")!;
+            Check(!window.IsVisible && status.Text == "Voice shortcut active · Ctrl+Shift+F11",
+                "A dashboard launched to the tray registers its dictation shortcut while hidden");
+
+            const uint hotkeyMessage = 0x0312;
+            SendMessage(handle, hotkeyMessage, GlobalSelectionShortcut.DictationHotkeyId, 0);
+            await Until(() => Application.Current.Windows.OfType<VoiceDictationWindow>().Any());
+            var dictation = Application.Current.Windows.OfType<VoiceDictationWindow>().Single();
+            Check(!window.IsVisible && dictation.IsVisible, "A dictation hotkey message opens only the floating window");
+
+            window.RequestQuit();
+            await Until(() => !Application.Current.Windows.OfType<VoiceDictationWindow>().Any());
+            Check(!Application.Current.Windows.OfType<MainWindow>().Contains(window),
+                "Quit from a hidden dashboard closes its floating dictation window");
+        }
+        finally { window.RequestQuit(); }
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint handle, uint message, nint wParam, nint lParam);
+
+    private sealed class AccountFixtureStore : IRefreshCredentialStore
+    {
+        private RefreshCredential? _credential = new("device-fixture", "fixture-refresh");
+        public RefreshCredential? Load() => _credential;
+        public void Save(RefreshCredential credential) => _credential = credential;
+        public void Clear() => _credential = null;
+    }
+
+    private sealed class AccountFixtureBackend : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+        public bool Revoked { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
+        {
+            Requests++;
+            if (request.RequestUri?.AbsolutePath != "/api/v1/auth/refresh-session") throw new InvalidOperationException("Unexpected account validation endpoint.");
+            if (!Revoked) throw new HttpRequestException("Fixture offline");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = JsonContent.Create(new { detail = new { error = "invalid_refresh_session" } })
+            });
+        }
     }
 
     private static async Task CheckFloatingDictationAsync()
@@ -267,15 +374,23 @@ internal static class Program
         blocked.Show();
         await blocked.BeginAsync();
         Check(microphone.Starts == 0, "A protected target cannot start floating capture");
+        Check(blocked.WindowStyle == WindowStyle.None && !blocked.ShowActivated &&
+              blocked.ActualWidth <= 390 && blocked.ActualHeight < 180,
+            "A blocked target shows a compact, chrome-free bar without taking focus");
         await blocked.CloseForShutdownAsync();
 
         var window = new VoiceDictationWindow(new(), new(SelectionCaptureStatus.CopyOnly),
             microphone, client, clipboard, options, liveAvailable: true);
         window.Show();
+        Check(microphone.Starts == 0 && !window.IsActive, "Showing the bar alone neither starts recording nor takes focus");
         await Drain();
-        var panel = (VoiceCapturePanel)window.FindName("CapturePanel")!;
-        var capture = panel.Session!.RecordAsync();
+        var capture = window.BeginAsync();
         await Drain();
+        var waveform = (System.Windows.Controls.Primitives.UniformGrid)window.FindName("Waveform")!;
+        await Until(() => waveform.Children.OfType<System.Windows.Shapes.Rectangle>().Any(bar => bar.Height > 2));
+        Check(window.Session.IsRecording && waveform.IsVisible && window.ActualHeight < 180,
+            "Explicit start shows the live signal meter in a compact recording bar");
+        Render(window, "16-voice-recording-fixture.png");
         var language = Named<ComboBox>(window, "Transcription language");
         Check(language.IsEnabled && language.Items.Count == 4, "All four languages are available during floating capture");
         language.SelectedItem = VoiceLanguage.Hindi;
@@ -285,15 +400,61 @@ internal static class Program
         Check(client.Requests == 0 && Named<Button>(window, "Transcribe recording").IsEnabled,
             "Stopping floating dictation leaves submission explicit");
         Click(Named<Button>(window, "Transcribe recording"));
-        await Until(() => panel.Session.CanCopy);
+        await Until(() => window.Session.CanCopy);
         await Drain();
         Check(Named<TextBox>(window, "Transcript preview").Text == "Fixture speech." &&
               !Named<Button>(window, "Insert transcript").IsEnabled,
             "Floating dictation shows the backend result and blocks Insert for a Copy-only target");
-        panel.Session.CopyTranscript();
+        Render(window, "17-voice-review-fixture.png");
+        window.Session.CopyTranscript();
         Check(clipboard.Writes.SequenceEqual(new[] { "Fixture speech." }) && client.Requests == 1 &&
               client.Language == VoiceLanguage.Hindi, "Copy-only dictation submits once in the chosen language and copies the result");
         await window.CloseForShutdownAsync();
+
+        var recordingWindow = new VoiceDictationWindow(new(), new(SelectionCaptureStatus.CopyOnly),
+            microphone, client, clipboard, options, liveAvailable: true);
+        recordingWindow.Show();
+        var inProgress = recordingWindow.BeginAsync();
+        Check(recordingWindow.Session.IsRecording, "The shutdown fixture starts an in-progress floating capture");
+        await recordingWindow.CloseForShutdownAsync();
+        await inProgress.WaitAsync(TimeSpan.FromSeconds(2));
+        Check(!recordingWindow.IsVisible && recordingWindow.Session.State == VoiceState.Cancelled && client.Requests == 1,
+            "Closing floating dictation cancels active capture and sends no new request");
+
+        var failed = new VoiceDictationWindow(new(), new(SelectionCaptureStatus.CopyOnly),
+            microphone, client, clipboard, options, liveAvailable: true);
+        client.Fail = true;
+        failed.Show();
+        var failedTake = failed.BeginAsync();
+        failed.ShortcutInvoked();
+        await failedTake;
+        await Drain();
+        Click(Named<Button>(failed, "Transcribe recording"));
+        await Until(() => failed.Session.State == VoiceState.Error);
+        await Drain();
+        Check(!Named<Button>(failed, "Retry recording").IsVisible && !Named<Button>(failed, "Copy preview").IsVisible,
+            "A failed upload exposes Dismiss without replaying or copying an absent transcript");
+        Render(failed, "18-voice-error-fixture.png");
+        Click(Named<Button>(failed, "Close dictation"));
+        Check(!failed.IsVisible && client.Requests == 2, "Dismissing an upload error closes the bar with no retry");
+
+        var processing = new VoiceDictationWindow(new(), new(SelectionCaptureStatus.CopyOnly),
+            microphone, client, clipboard, options, liveAvailable: true);
+        client.Fail = false;
+        client.Pause = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        processing.Show();
+        var processingTake = processing.BeginAsync();
+        processing.ShortcutInvoked();
+        await processingTake;
+        await Drain();
+        Click(Named<Button>(processing, "Transcribe recording"));
+        Check(processing.Session.State == VoiceState.Processing &&
+              ((ProgressBar)processing.FindName("ProcessingBar")!).IsVisible,
+            "A pending transcription shows the processing strip");
+        Render(processing, "19-voice-processing-fixture.png");
+        await processing.CloseForShutdownAsync();
+        Check(!processing.IsVisible && processing.Session.State == VoiceState.Cancelled && client.Requests == 3,
+            "Dismissing during transcription cancels the request and closes the bar");
     }
 
     private sealed class DictationFixtureMicrophone : IMicrophoneCapture
@@ -301,13 +462,20 @@ internal static class Program
         public int Starts { get; private set; }
         public string DefaultInputName() => "Fixture microphone";
 
-        public async Task<VoiceClip> RecordAsync(Action<string> started, CancellationToken stop)
+        public Task<VoiceClip> RecordAsync(Action<string> started, CancellationToken stop)
+            => RecordAsync(started, _ => { }, stop);
+
+        public async Task<VoiceClip> RecordAsync(Action<string> started, Action<ReadOnlySpan<byte>> observePcm,
+            CancellationToken stop)
         {
             Starts++;
             started(DefaultInputName());
+            var sample = new byte[VoiceClip.MinimumBytes];
+            Array.Fill(sample, (byte)64);
+            observePcm(sample);
             try { await Task.Delay(Timeout.InfiniteTimeSpan, stop); }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-            return new(new byte[VoiceClip.MinimumBytes], VoiceClip.MinimumBytes);
+            return new(sample, sample.Length);
         }
     }
 
@@ -315,12 +483,16 @@ internal static class Program
     {
         public int Requests { get; private set; }
         public VoiceLanguage Language { get; private set; }
+        public bool Fail { get; set; }
+        public TaskCompletionSource? Pause { get; set; }
 
-        public Task<VoiceTranscription> TranscribeAsync(VoiceClip clip, VoiceLanguage language, CancellationToken stop)
+        public async Task<VoiceTranscription> TranscribeAsync(VoiceClip clip, VoiceLanguage language, CancellationToken stop)
         {
             Requests++;
             Language = language;
-            return Task.FromResult(new VoiceTranscription("Fixture speech.", "deepinfra", 10, false));
+            if (Fail) throw new WindowsApiException("Fixture provider timed out.", 504, "stt_timeout");
+            if (Pause is { } pause) await pause.Task.WaitAsync(stop);
+            return new VoiceTranscription("Fixture speech.", "deepinfra", 10, false);
         }
     }
 

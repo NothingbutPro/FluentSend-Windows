@@ -26,23 +26,16 @@ public partial class VoiceCapturePanel : UserControl
     }
 
     internal void Configure(IMicrophoneCapture microphone, IClipboardService clipboard, ISpeechTranscriptionClient? client,
-        IRewriteService? polish, bool stopToTranscribe = false, bool accuracyQa = false, bool compact = false)
+        IRewriteService? polish, bool stopToTranscribe = false, bool accuracyQa = false)
     {
         _session = new(microphone, client, clipboard, polish, transcribeOnStop: stopToTranscribe);
         _accuracyEnabled = accuracyQa;
         if (_accuracyEnabled) _session.PropertyChanged += (_, _) => UpdateAccuracy();
-        if (compact)
-        {
-            HoldButton.Visibility = Visibility.Collapsed;
-            StartButton.Visibility = Visibility.Collapsed;
-            PolishButton.Visibility = Visibility.Collapsed;
-        }
         LanguageChoice.ItemsSource = Enum.GetValues<VoiceLanguage>();
         DataContext = _session;
         if (IsVisible) _session.RefreshInput();
     }
 
-    internal VoiceSession? Session => _session;
     internal bool IsBusy => _pending is not null;
     internal void SetLiveAvailable(bool available) => _session?.SetLiveAvailable(available);
 
@@ -110,13 +103,6 @@ public partial class VoiceCapturePanel : UserControl
     {
         _session?.Stop();
         ResetHold();
-    }
-
-    internal bool StopFromShortcut()
-    {
-        if (_session?.CanStop != true) return false;
-        _session.Stop();
-        return true;
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => _ = CancelAndDrainAsync();

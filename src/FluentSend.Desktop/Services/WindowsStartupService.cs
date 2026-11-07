@@ -8,14 +8,15 @@ namespace FluentSend.Desktop.Services;
 public static class WindowsStartupService
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string AppValueName = "Voxora";
+    private const string AppValueName = "FluentSend";
+    private const string LegacyAppValueName = "Voxora";
 
     public static bool IsStartupEnabled()
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
-            return key?.GetValue(AppValueName) is not null;
+            return key?.GetValue(AppValueName) is not null || key?.GetValue(LegacyAppValueName) is not null;
         }
         catch
         {
@@ -27,8 +28,7 @@ public static class WindowsStartupService
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true);
-            if (key is null) return false;
+            using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath);
 
             if (enabled)
             {
@@ -39,6 +39,7 @@ public static class WindowsStartupService
             {
                 key.DeleteValue(AppValueName, false);
             }
+            key.DeleteValue(LegacyAppValueName, false);
             return true;
         }
         catch

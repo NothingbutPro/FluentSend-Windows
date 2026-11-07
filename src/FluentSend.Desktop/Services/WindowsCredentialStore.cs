@@ -75,15 +75,16 @@ internal sealed class WindowsCredentialStore : IRefreshCredentialStore, IDisposa
 
     public void Clear()
     {
-        try
+        var failed = false;
+        foreach (var path in new[] { _path, _path + ".new" })
         {
-            File.Delete(_path);
-            File.Delete(_path + ".new");
+            try { File.Delete(path); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                failed = true;
+            }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            throw new WindowsApiException("Could not remove the protected Windows session.");
-        }
+        if (failed) throw new WindowsApiException("Could not remove the protected Windows session.");
     }
 
     public void Dispose() => _lock.Dispose();
