@@ -8,6 +8,40 @@ namespace FluentSend.Core.Tests;
 public sealed class VoiceSessionTests
 {
     [Fact]
+    public async Task Explicit_stop_can_transcribe_once_and_preserves_exact_raw_text()
+    {
+        const string raw = "  Asha  शायद 9:30.\r\n";
+        var speech = new Speech(Task.FromResult(new VoiceTranscription(raw, "deepinfra", 42, false)));
+        var model = new VoiceSession(new TestMicrophone(), speech, new Clipboard(), transcribeOnStop: true);
+        model.SetLiveAvailable(true);
+        var recording = model.RecordAsync();
+        model.Stop();
+        model.Stop();
+        await recording;
+        await model.TranscribeAsync();
+
+        Assert.Equal(1, speech.Calls);
+        Assert.Equal(raw, model.RawTranscript);
+        model.Transcript = "Edited result";
+        Assert.Equal(raw, model.RawTranscript);
+        Assert.Contains("End-to-end", model.TranscriptionDiagnostic);
+        Assert.Contains("Provider 42 ms", model.TranscriptionDiagnostic);
+    }
+
+    [Fact]
+    public async Task Automatic_recording_limit_does_not_submit_without_explicit_stop()
+    {
+        var speech = new Speech();
+        var model = new VoiceSession(new TestMicrophone(), speech, new Clipboard(),
+            recordingLimit: TimeSpan.FromMilliseconds(50), transcribeOnStop: true);
+        model.SetLiveAvailable(true);
+        await model.RecordAsync().WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.Equal(0, speech.Calls);
+        Assert.True(model.CanTranscribe);
+        model.Cancel();
+    }
+    [Fact]
     public async Task Recording_starts_only_on_request_and_clears_audio_after_stop()
     {
         var microphone = new TestMicrophone();

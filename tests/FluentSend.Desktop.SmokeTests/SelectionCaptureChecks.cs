@@ -23,10 +23,15 @@ internal static class SelectionCaptureChecks
             throw new InvalidOperationException("Validation must reject targets without a captured text range.");
 
         CheckSelectionIdentity();
+        await CheckCaretSafetyAsync();
         await CheckClipboardRestorationAsync();
         CheckProtectedFields();
         CheckEdgeCases();
+        await CheckCaptureTimeoutAsync(captured);
+    }
 
+    private static async Task CheckCaptureTimeoutAsync(SelectionCaptureResult captured)
+    {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
@@ -44,14 +49,36 @@ internal static class SelectionCaptureChecks
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
             var timedOut = await pending.WaitAsync(TimeSpan.FromSeconds(3));
             var second = await capture.CaptureAsync(1);
+            var caret = await capture.CaptureCaretAsync(1);
             if (timedOut.Status != SelectionCaptureStatus.Unavailable || timedOut.Text is not null ||
-                second.Status != SelectionCaptureStatus.Unavailable || second.Text is not null || Volatile.Read(ref calls) != 1)
+                second.Status != SelectionCaptureStatus.Unavailable || second.Text is not null ||
+                caret.Status != SelectionCaptureStatus.Unavailable || caret.Text is not null || Volatile.Read(ref calls) != 1)
                 throw new InvalidOperationException("A timed-out provider must retain its worker slot until it returns.");
         }
         finally
         {
             release.SetResult();
         }
+    }
+
+    private static async Task CheckCaretSafetyAsync()
+    {
+        var capture = new WindowsSelectionCapture();
+        var absent = await capture.CaptureCaretAsync(0);
+        if (absent.Status != SelectionCaptureStatus.Unavailable || absent.Text is not null)
+            throw new InvalidOperationException("A missing foreground window must not produce a caret capture.");
+
+        var now = DateTimeOffset.UtcNow;
+        var unanchored = new SelectionCaptureResult(SelectionCaptureStatus.Caret, TargetWindow: 12,
+            TargetProcessId: 34, TargetControlIdentity: "1,2", CapturedAt: now);
+        if (WindowsSelectionCapture.CanAttemptInsertion(unanchored, now) ||
+            WindowsSelectionCapture.CanAttemptInsertion(unanchored with { Status = SelectionCaptureStatus.CopyOnly }, now) ||
+            WindowsSelectionCapture.CanAttemptInsertion(unanchored with { Status = SelectionCaptureStatus.Protected }, now))
+            throw new InvalidOperationException("Caret insertion requires a verified range and must reject copy-only and protected targets.");
+
+        var result = await capture.InsertAtCaretAsync(unanchored, "transcript fixture", 0, CancellationToken.None);
+        if (result.Sent || !result.ClipboardRestored)
+            throw new InvalidOperationException("An unanchored caret must reject insertion before accessing the clipboard.");
     }
 
     private static void CheckSelectionIdentity()
@@ -75,23 +102,32 @@ internal static class SelectionCaptureChecks
             var fixture = new System.Windows.DataObject();
             fixture.SetData(System.Windows.DataFormats.Html, "<b>Rich fixture</b>");
             fixture.SetData(System.Windows.DataFormats.UnicodeText, "Plain fixture");
+            fixture.SetData(System.Windows.DataFormats.Locale, new System.IO.MemoryStream([9, 4, 0, 0]), false);
             fixture.SetImage(System.Windows.Media.Imaging.BitmapSource.Create(1, 1, 96, 96,
                 System.Windows.Media.PixelFormats.Bgra32, null, new byte[] { 10, 20, 30, 255 }, 4));
             System.Windows.Clipboard.SetDataObject(fixture, true);
             CheckFixture("seeding");
             if (ClipboardPaste.Capture() is null)
+            {
+                var fixtureData = System.Windows.Clipboard.GetDataObject()!;
                 throw new InvalidOperationException("Unable to snapshot fixture formats: " +
-                    string.Join(", ", System.Windows.Clipboard.GetDataObject()!.GetFormats(false)));
+                    string.Join(", ", fixtureData.GetFormats(false).Select(format =>
+                        $"{format} ({fixtureData.GetData(format, false)?.GetType().Name ?? "unavailable"})")));
+            }
 
             var editor = new System.Windows.Controls.TextBox { Text = "before selected after" };
             editor.Select(7, 8);
+            var historyExcluded = false;
             var result = await ClipboardPaste.RunAsync("replacement", _ =>
             {
+                historyExcluded = System.Windows.Clipboard.GetDataObject()?.GetDataPresent(ClipboardPaste.ExcludeFromHistory, false) is true;
                 editor.Paste();
                 return Task.FromResult(true);
             }, CancellationToken.None);
             if (!result.Sent || !result.ClipboardRestored || editor.Text != "before replacement after")
                 throw new InvalidOperationException($"Actual paste failed. Sent={result.Sent}, restored={result.ClipboardRestored}, editor matched={editor.Text == "before replacement after"}.");
+            if (!historyExcluded)
+                throw new InvalidOperationException("The temporary paste text must be excluded from Windows clipboard history.");
             CheckFixture("successful paste");
 
             var failure = await ClipboardPaste.RunAsync("replacement",
@@ -119,8 +155,10 @@ internal static class SelectionCaptureChecks
             var html = (string?)restored?.GetData(System.Windows.DataFormats.Html) == "<b>Rich fixture</b>";
             var text = (string?)restored?.GetData(System.Windows.DataFormats.UnicodeText) == "Plain fixture";
             var bitmap = System.Windows.Clipboard.ContainsImage();
-            if (!html || !text || !bitmap)
-                throw new InvalidOperationException($"Clipboard fixture mismatch after {stage}. HTML={html}, Unicode={text}, bitmap={bitmap}.");
+            var locale = restored?.GetData(System.Windows.DataFormats.Locale, false) is System.IO.MemoryStream stream &&
+                         stream.ToArray().SequenceEqual(new byte[] { 9, 4, 0, 0 });
+            if (!html || !text || !bitmap || !locale)
+                throw new InvalidOperationException($"Clipboard fixture mismatch after {stage}. HTML={html}, Unicode={text}, bitmap={bitmap}, locale={locale}.");
         }
     }
 

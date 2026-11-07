@@ -15,12 +15,13 @@ using FluentSend.Core.Authentication;
 using FluentSend.Core.Configuration;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
+using FluentSend.Core.Voice;
 using FluentSend.Desktop;
 using FluentSend.Desktop.Services;
 
 namespace FluentSend.Desktop.SmokeTests;
 
-// In-process native WPF integration checks. No external app automation or OS clipboard access.
+// In-process native WPF integration checks. Only the clipboard preservation fixture uses the OS clipboard.
 internal static class Program
 {
     private static int _checks;
@@ -61,7 +62,17 @@ internal static class Program
         Check(SelectionShortcut.Parse(" Shift + Ctrl + f8 ")?.DisplayName == "Ctrl+Shift+F8", "A custom shortcut is parsed and normalized");
         Check(SelectionShortcut.Parse("Ctrl+C") is null && SelectionShortcut.Parse("Ctrl+Alt+F12") is null,
             "Common editing commands and the reserved debugger key cannot be registered as shortcuts");
+        var defaults = ConfigurationLoader.ParseOptions("{}");
+        var configured = ConfigurationLoader.ParseOptions("""
+            {"VoiceShortcut":"Shift+Ctrl+F8","VoiceStopToTranscribe":true,"EnableVoiceAccuracyQa":true}
+            """);
+        Check(defaults.Voice.Shortcut?.DisplayName == "Ctrl+Shift+F9" && !defaults.Voice.StopToTranscribe &&
+              !defaults.Voice.EnableAccuracyQa && configured.Voice.Shortcut?.DisplayName == "Ctrl+Shift+F8" &&
+              configured.Voice.StopToTranscribe && configured.Voice.EnableAccuracyQa &&
+              ConfigurationLoader.ParseOptions("""{"VoiceShortcut":""}""").Voice.Shortcut is null,
+            "Dictation configuration keeps cloud submission and accuracy QA opt-in");
         await CheckQuickRewriteAsync();
+        await CheckFloatingDictationAsync();
         var bindingErrors = new BindingErrors();
         PresentationTraceSources.DataBindingSource.Listeners.Add(bindingErrors);
         PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Warning;
@@ -243,6 +254,74 @@ internal static class Program
 
         Check(bindingErrors.Errors.Count == 0, "No WPF binding errors: " + string.Join(" | ", bindingErrors.Errors));
         window.Close();
+    }
+
+    private static async Task CheckFloatingDictationAsync()
+    {
+        var clipboard = new RecordingClipboard();
+        var microphone = new DictationFixtureMicrophone();
+        var client = new DictationFixtureClient();
+        var options = new VoiceDesktopOptions(SelectionShortcut.Parse("Ctrl+Shift+F9"), false, true);
+        var blocked = new VoiceDictationWindow(new(), new(SelectionCaptureStatus.Protected),
+            microphone, client, clipboard, options, liveAvailable: true);
+        blocked.Show();
+        await blocked.BeginAsync();
+        Check(microphone.Starts == 0, "A protected target cannot start floating capture");
+        await blocked.CloseForShutdownAsync();
+
+        var window = new VoiceDictationWindow(new(), new(SelectionCaptureStatus.CopyOnly),
+            microphone, client, clipboard, options, liveAvailable: true);
+        window.Show();
+        await Drain();
+        var panel = (VoiceCapturePanel)window.FindName("CapturePanel")!;
+        var capture = panel.Session!.RecordAsync();
+        await Drain();
+        var language = Named<ComboBox>(window, "Transcription language");
+        Check(language.IsEnabled && language.Items.Count == 4, "All four languages are available during floating capture");
+        language.SelectedItem = VoiceLanguage.Hindi;
+        window.ShortcutInvoked();
+        await capture;
+        await Drain();
+        Check(client.Requests == 0 && Named<Button>(window, "Transcribe recording").IsEnabled,
+            "Stopping floating dictation leaves submission explicit");
+        Click(Named<Button>(window, "Transcribe recording"));
+        await Until(() => panel.Session.CanCopy);
+        await Drain();
+        Check(Named<TextBox>(window, "Transcript preview").Text == "Fixture speech." &&
+              !Named<Button>(window, "Insert transcript").IsEnabled,
+            "Floating dictation shows the backend result and blocks Insert for a Copy-only target");
+        panel.Session.CopyTranscript();
+        Check(clipboard.Writes.SequenceEqual(new[] { "Fixture speech." }) && client.Requests == 1 &&
+              client.Language == VoiceLanguage.Hindi, "Copy-only dictation submits once in the chosen language and copies the result");
+        await window.CloseForShutdownAsync();
+    }
+
+    private sealed class DictationFixtureMicrophone : IMicrophoneCapture
+    {
+        public int Starts { get; private set; }
+        public string DefaultInputName() => "Fixture microphone";
+
+        public async Task<VoiceClip> RecordAsync(Action<string> started, CancellationToken stop)
+        {
+            Starts++;
+            started(DefaultInputName());
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, stop); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            return new(new byte[VoiceClip.MinimumBytes], VoiceClip.MinimumBytes);
+        }
+    }
+
+    private sealed class DictationFixtureClient : ISpeechTranscriptionClient
+    {
+        public int Requests { get; private set; }
+        public VoiceLanguage Language { get; private set; }
+
+        public Task<VoiceTranscription> TranscribeAsync(VoiceClip clip, VoiceLanguage language, CancellationToken stop)
+        {
+            Requests++;
+            Language = language;
+            return Task.FromResult(new VoiceTranscription("Fixture speech.", "deepinfra", 10, false));
+        }
     }
 
     private static async Task CheckQuickRewriteAsync()

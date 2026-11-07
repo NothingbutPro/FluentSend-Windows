@@ -9,6 +9,7 @@ internal readonly record struct PasteResult(bool Sent, bool ClipboardRestored);
 
 internal static class ClipboardPaste
 {
+    internal const string ExcludeFromHistory = "ExcludeClipboardContentFromMonitorProcessing";
     private static readonly string[] TextFormats =
         [DataFormats.Text, DataFormats.UnicodeText, DataFormats.OemText, DataFormats.Html, DataFormats.Rtf, DataFormats.CommaSeparatedValue];
 
@@ -59,6 +60,11 @@ internal static class ClipboardPaste
             {
                 copy.SetData(format, files.ToArray(), false);
             }
+            else if (format == DataFormats.Locale && source.GetData(format, false) is MemoryStream { Length: 4 } locale)
+            {
+                // Windows text editors can attach the native four-byte LCID to copied text.
+                copy.SetData(format, new MemoryStream(locale.ToArray(), writable: false), false);
+            }
             else if (format == "PNG" && source.GetData(format, false) is MemoryStream png)
             {
                 copy.SetData(format, new MemoryStream(png.ToArray(), writable: false), false);
@@ -86,6 +92,8 @@ internal static class ClipboardPaste
                 return new(false, true);
 
             temporary = new DataObject(DataFormats.UnicodeText, text);
+            // The temporary paste is not an explicit Copy and must stay out of Windows clipboard history and sync.
+            temporary.SetData(ExcludeFromHistory, new MemoryStream([0], writable: false), autoConvert: false);
             Clipboard.SetDataObject(temporary, false);
             if (!Clipboard.IsCurrent(temporary)) return new(false, true);
             temporarySequence = SequenceNumber();

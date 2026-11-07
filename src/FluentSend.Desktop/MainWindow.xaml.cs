@@ -25,11 +25,17 @@ public partial class MainWindow : Window
     private readonly WindowsSessionClient? _session;
     private readonly IClipboardService _clipboard;
     private readonly SelectionShortcut? _selectionShortcut;
+    private readonly VoiceDesktopOptions? _voiceOptions;
+    private readonly WindowsMicrophoneCapture _microphone = new();
     private readonly WindowsSelectionCapture _selectionCapture = new();
+    private readonly WindowsSelectionCapture _voiceTargetCapture = new();
     private GlobalSelectionShortcut? _hotkey;
+    private GlobalSelectionShortcut? _voiceHotkey;
     private QuickRewriteWindow? _quickRewrite;
+    private VoiceDictationWindow? _floatingVoice;
     private SystemTrayManager? _tray;
     private CancellationTokenSource? _selectionCancellation;
+    private CancellationTokenSource? _voiceStartCancellation;
     private bool _selectionClosing;
     private CancellationTokenSource? _pairing;
     private Task? _pairingTask;
@@ -42,7 +48,7 @@ public partial class MainWindow : Window
 
     internal MainWindow(RewriteViewModel model, MockRewriteOptions mock, BackendSettings settings,
         WindowsSessionClient? session, IClipboardService clipboard, SelectionShortcut? selectionShortcut = null,
-        string? sessionError = null)
+        string? sessionError = null, VoiceDesktopOptions? voiceOptions = null)
     {
         _model = model;
         _mock = mock;
@@ -50,9 +56,11 @@ public partial class MainWindow : Window
         _session = session;
         _clipboard = clipboard;
         _selectionShortcut = selectionShortcut;
+        _voiceOptions = voiceOptions;
         InitializeComponent();
         DataContext = model;
-        VoiceCapture.Configure(new WindowsMicrophoneCapture(), clipboard, session);
+        VoiceCapture.Configure(_microphone, clipboard, session, session, voiceOptions?.StopToTranscribe == true,
+            voiceOptions?.EnableAccuracyQa == true);
         Deactivated += (_, _) => VoiceCapture.CancelRecording();
         PairingReason.Text = sessionError ?? (session switch
         {
@@ -71,6 +79,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _hotkey?.Dispose();
+            _voiceHotkey?.Dispose();
             _tray?.Dispose();
         };
 
@@ -135,9 +144,12 @@ public partial class MainWindow : Window
 
         if (_hotkey is not null)
             _hotkey.IsPaused = isPaused;
+        if (_voiceHotkey is not null)
+            _voiceHotkey.IsPaused = isPaused;
 
         _tray?.UpdatePauseShortcutsText(isPaused);
         UpdateSelectionStatusText();
+        UpdateVoiceShortcutStatusText();
     }
 
     private void UpdateSelectionStatusText()
@@ -180,6 +192,7 @@ public partial class MainWindow : Window
         _model.SetMode(rewriteService, mockMode);
         _quickRewrite?.Model.SetMode(rewriteService, mockMode);
         VoiceCapture.SetLiveAvailable(hasSession && !mockMode);
+        _floatingVoice?.SetLiveAvailable(hasSession && !mockMode);
         PairStart.IsEnabled = _session is not null && !hasSession && _pairing is null;
         PairCancel.IsEnabled = !_exchanging && _pairing is { IsCancellationRequested: false };
         LiveApiStatus.Text = hasSession ? "Windows session saved." : "Pair this PC to use live rewriting.";
@@ -347,6 +360,43 @@ public partial class MainWindow : Window
         window.Activate();
     }
 
+    private void UpdateVoiceShortcutStatusText()
+    {
+        var shortcut = _voiceOptions?.Shortcut;
+        VoiceShortcutStatus.Text = shortcut is null ? "Voice shortcut disabled or invalid."
+            : shortcut == _selectionShortcut ? $"Voice shortcut conflicts with Quick Rewrite · {shortcut.DisplayName}"
+            : _voiceHotkey?.IsPaused == true ? $"Voice shortcut paused · {shortcut.DisplayName}"
+            : _voiceHotkey?.IsRegistered == true ? $"Voice shortcut active · {shortcut.DisplayName}"
+            : $"Could not register the voice shortcut · {shortcut.DisplayName}. Choose a different shortcut.";
+    }
+
+    private async void VoiceShortcutInvoked(nint foregroundWindow)
+    {
+        if (_selectionClosing || _voiceOptions is not { } options) return;
+        if (_floatingVoice is { } active) { active.ShortcutInvoked(); return; }
+        if (_voiceStartCancellation is not null || VoiceCapture.IsBusy) return;
+
+        using var cancellation = new CancellationTokenSource();
+        _voiceStartCancellation = cancellation;
+        try
+        {
+            var live = _session?.HasSession == true && MockMode.IsChecked != true;
+            var target = live
+                ? await _voiceTargetCapture.CaptureCaretAsync(foregroundWindow, cancellation.Token)
+                : new(SelectionCaptureStatus.Unavailable);
+            if (cancellation.IsCancellationRequested || _selectionClosing) return;
+            live = _session?.HasSession == true && MockMode.IsChecked != true;
+            var window = new VoiceDictationWindow(_voiceTargetCapture, target, _microphone, _session, _clipboard, options, live);
+            _floatingVoice = window;
+            window.Closed += (_, _) => _floatingVoice = null;
+            window.Show();
+            window.Activate();
+            await window.BeginAsync();
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        finally { _voiceStartCancellation = null; }
+    }
+
     private void ShowFullWorkspace()
     {
         RestoreFromTray();
@@ -380,9 +430,12 @@ public partial class MainWindow : Window
         }
         _selectionClosing = true;
         _selectionCancellation?.Cancel();
+        _voiceStartCancellation?.Cancel();
         var closeQuick = _quickRewrite?.CloseForShutdownAsync() ?? Task.CompletedTask;
+        var closeDictation = _floatingVoice?.CloseForShutdownAsync() ?? Task.CompletedTask;
         var stopVoice = VoiceCapture.CancelAndDrainAsync();
-        var pending = Task.WhenAll(_rewriteTasks.Append(_pairingTask ?? Task.CompletedTask).Append(closeQuick).Append(stopVoice));
+        var pending = Task.WhenAll(_rewriteTasks.Append(_pairingTask ?? Task.CompletedTask)
+            .Append(closeQuick).Append(closeDictation).Append(stopVoice));
         _model.Cancel();
         _pairing?.Cancel();
         if (pending.IsCompleted) return;
@@ -418,14 +471,7 @@ public partial class MainWindow : Window
                 RestoreFromTray();
                 SelectPage(DevelopmentPage, DevelopmentNav);
             },
-            onExit: async () =>
-            {
-                await VoiceCapture.CancelAndDrainAsync();
-                if (_finishingClose) return;
-                _finishingClose = true;
-                _tray?.Dispose();
-                Application.Current.Shutdown();
-            },
+            onExit: Close,
             onTogglePauseShortcuts: () => SetShortcutsPaused(_hotkey is not null ? !_hotkey.IsPaused : !(PauseShortcutsCheck.IsChecked == true)));
 
         if (_selectionShortcut is not null)
@@ -433,6 +479,10 @@ public partial class MainWindow : Window
             _hotkey = new GlobalSelectionShortcut(handle, _selectionShortcut, SelectionShortcutInvoked);
             UpdateSelectionStatusText();
         }
+        if (_voiceOptions?.Shortcut is { } voiceShortcut && voiceShortcut != _selectionShortcut)
+            _voiceHotkey = new GlobalSelectionShortcut(handle, voiceShortcut, VoiceShortcutInvoked,
+                hotkeyId: GlobalSelectionShortcut.DictationHotkeyId, allowFallback: false);
+        UpdateVoiceShortcutStatusText();
         try
         {
             var enabled = 1;

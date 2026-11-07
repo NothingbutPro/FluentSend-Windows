@@ -20,9 +20,15 @@ Set `SelectionShortcut` in `appsettings.json` beside the executable to change th
 
 ## Voice capture
 
-Open **Voice** and hold **Hold to talk** with the mouse or Space. Release to finish. **Start**, **Stop**, and **Cancel** are also available. Voxora uses the Windows default microphone and limits each take to 30 seconds. Leaving the page, deactivating the app, or minimizing cancels the take. If Windows denies access, check **Settings → Privacy & security → Microphone**.
+Open **Voice**, or focus an editable field and press **Ctrl+Shift+F9** while Voxora runs in the tray. In floating dictation, press the shortcut again or choose **Stop**. Choose **Transcribe** to send the take to the paired Voxora backend. Select English, Hindi, Hinglish or Auto before submitting.
 
-Audio is captured in memory and discarded after each take. **Show a sample transcript after recording** enables a fixed, local preview for testing Copy. Live transcription awaits the authenticated backend contract.
+Review the editable transcript, then choose **Copy preview** or **Insert at original caret**. Insert requires a verified empty selection at the original caret. An existing selection or an unverified caret falls back to Copy. Protected and unverified input fields cannot start floating recording. Recording uses the Windows default microphone, stops at 30 seconds, and cancels on focus loss. Audio stays in memory and is released on cancellation or after processing.
+
+Set these keys in `appsettings.json` beside the executable, then restart.
+
+- `VoiceShortcut` sets the dictation chord. An empty string disables it. A conflict leaves the Quick Rewrite shortcut in place and appears in Settings.
+- `VoiceStopToTranscribe` defaults to `false`. Set it to `true` to submit on an explicit Stop. Reaching the recording limit still requires Transcribe.
+- `EnableVoiceAccuracyQa` defaults to `false`. Enable it for development to compare the raw transcript with the words actually spoken. The comparison and tester-entered critical phrases stay in memory. Use the separate client end-to-end and provider times when evaluating latency.
 
 The app keeps drafts, results, pairing secrets and access tokens in memory. It sends live requests with `save_history: false`. Windows DPAPI protects the per-backend refresh credential under the current Windows user, and the client saves each rotated credential before using its new access token. The client does not log credentials or draft/result text. Copy and confirmed Paste to replace write to the clipboard.
 
@@ -46,7 +52,7 @@ dotnet run --project tests/FluentSend.Desktop.SmokeTests -c Release
 dotnet build src/FluentSend.Desktop/FluentSend.Desktop.csproj -c Release -r win-x64 --self-contained true -o artifacts/local-win-x64
 ```
 
-The WPF smoke runner owns a native window, exercises actual bindings and routed actions, checks layouts and exports rendered client-area PNGs to `artifacts/screenshots`. Its clipboard boundary is recorded in memory so tests preserve the user's OS clipboard. These are in-process integration checks, not physical keyboard/mouse or cross-editor tests.
+The WPF smoke runner exercises bindings and routed actions, checks layouts and exports rendered client-area PNGs to `artifacts/screenshots`. It uses an in-memory clipboard adapter for application actions. The clipboard preservation fixture performs a WPF paste with the OS clipboard and restores its original contents in cleanup. Run cross-editor keyboard and mouse checks separately.
 
 ## Configuration
 

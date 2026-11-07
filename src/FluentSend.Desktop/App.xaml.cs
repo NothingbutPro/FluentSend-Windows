@@ -33,7 +33,7 @@ public partial class App : Application
             return;
         }
 
-        var (settings, shortcut) = ConfigurationLoader.Load();
+        var (settings, shortcut, voice) = ConfigurationLoader.Load();
         var demo = new MockRewriteOptions();
         var clipboard = new WindowsClipboardService();
         var model = new RewriteViewModel(null, clipboard);
@@ -65,7 +65,7 @@ public partial class App : Application
             }
         }
 
-        var window = new MainWindow(model, demo, settings, session, clipboard, shortcut, sessionError);
+        var window = new MainWindow(model, demo, settings, session, clipboard, shortcut, sessionError, voice);
         MainWindow = window;
 
         var startInBackground = e.Args.Any(arg =>

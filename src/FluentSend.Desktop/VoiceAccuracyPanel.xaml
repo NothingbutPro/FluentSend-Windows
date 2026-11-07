@@ -1,0 +1,31 @@
+<UserControl x:Class="FluentSend.Desktop.VoiceAccuracyPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Expander Header="Accuracy check (development)" Foreground="{StaticResource TextPrimaryBrush}" Padding="0,8,0,0">
+        <StackPanel>
+            <TextBlock Text="Enter what you actually said, including hesitations. This compares your reference with the original speech result in this window, ignoring case and most punctuation."
+                       Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,8" />
+            <TextBlock Text="Original speech result" Style="{StaticResource SecondaryText}" Margin="0,0,0,4" />
+            <TextBox x:Name="RawTranscriptBox" IsReadOnly="True" IsUndoEnabled="False" TextWrapping="Wrap"
+                     MinHeight="40" MaxHeight="82" VerticalScrollBarVisibility="Auto" Background="{StaticResource Interactive}"
+                     AutomationProperties.Name="Original speech result" Margin="0,0,0,8" />
+            <TextBlock Text="Words actually spoken" Style="{StaticResource SecondaryText}" Margin="0,0,0,4" />
+            <TextBox x:Name="ReferenceBox" TextChanged="Input_Changed" IsUndoEnabled="False" AcceptsReturn="True"
+                     TextWrapping="Wrap" MinHeight="54" MaxHeight="92" VerticalScrollBarVisibility="Auto"
+                     Background="{StaticResource Interactive}" AutomationProperties.Name="Words actually spoken" Margin="0,0,0,8" />
+            <TextBlock Text="Critical phrases (optional)" Style="{StaticResource SecondaryText}" Margin="0,0,0,4" />
+            <TextBlock Text="Enter one phrase per line, such as Name = Meera Rao. Use Name, Number, Date, Uncertainty, or Negation as the label."
+                       Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,0,0,4" />
+            <TextBox x:Name="CriticalTermsBox" TextChanged="Input_Changed" IsUndoEnabled="False" AcceptsReturn="True"
+                     TextWrapping="Wrap" MinHeight="40" MaxHeight="82" VerticalScrollBarVisibility="Auto"
+                     Background="{StaticResource Interactive}" AutomationProperties.Name="Optional critical phrases" Margin="0,0,0,8" />
+            <Button x:Name="CompareButton" Content="Compare transcripts" Click="Compare_Click"
+                    HorizontalAlignment="Left" IsEnabled="False" />
+            <TextBlock x:Name="StatusText" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"
+                       AutomationProperties.LiveSetting="Polite" Margin="0,8,0,0" />
+            <TextBox x:Name="DetailsBox" Visibility="Collapsed" IsReadOnly="True" IsUndoEnabled="False" TextWrapping="Wrap"
+                     MaxHeight="155" VerticalScrollBarVisibility="Auto" Background="{StaticResource Interactive}"
+                     AutomationProperties.Name="Transcript differences" Margin="0,6,0,0" />
+        </StackPanel>
+    </Expander>
+</UserControl>

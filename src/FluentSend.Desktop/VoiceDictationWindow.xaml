@@ -1,0 +1,24 @@
+<Window x:Class="FluentSend.Desktop.VoiceDictationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:FluentSend.Desktop"
+        Title="Voxora · Dictation" Width="530" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStyle="ToolWindow" ShowInTaskbar="False" Topmost="True"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource Background}"
+        Deactivated="Window_Deactivated" Closing="Window_Closing">
+    <DockPanel>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="18,8,18,14">
+            <Button x:Name="InsertButton" Content="Insert at original caret" IsEnabled="False"
+                    Click="Insert_Click" Margin="0,0,8,0" AutomationProperties.Name="Insert transcript" />
+            <Button Content="Close" Click="Close_Click" AutomationProperties.Name="Close dictation" />
+        </WrapPanel>
+        <ScrollViewer MaxHeight="575" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="18,18,18,0">
+                <TextBlock Text="VOXORA DICTATION" Style="{StaticResource AccentEyebrow}" />
+                <TextBlock x:Name="TargetMessage" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"
+                           Margin="0,8,0,12" AutomationProperties.LiveSetting="Polite" />
+                <local:VoiceCapturePanel x:Name="CapturePanel" />
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

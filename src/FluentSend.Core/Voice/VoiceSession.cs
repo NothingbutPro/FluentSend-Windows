@@ -9,7 +9,8 @@ namespace FluentSend.Core.Voice;
 public enum VoiceState { Idle, Starting, Recording, Stopping, Captured, Processing, Preview, Cancelled, Error }
 
 public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscriptionClient? transcription,
-    IClipboardService clipboard, IRewriteService? polish = null, TimeSpan? recordingLimit = null) : INotifyPropertyChanged
+    IClipboardService clipboard, IRewriteService? polish = null, TimeSpan? recordingLimit = null,
+    bool transcribeOnStop = false) : INotifyPropertyChanged
 {
     private readonly TimeSpan _limit = recordingLimit ?? TimeSpan.FromSeconds(VoiceClip.MaxSeconds);
     private Recording? _recording;
@@ -24,6 +25,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
     public bool IsRecording => State == VoiceState.Recording;
     public bool CanStart => _recording is null && _processing is null;
     public bool CanStop => _recording is { StopRequested: false };
+    public bool CanChooseLanguage => CanStart || CanStop;
     public bool CanCancel => _recording is { Discard: false } || _clip is not null ||
         _processing is { IsCancellationRequested: false };
     public bool CanTranscribe => CanStart && _clip is not null && _liveAvailable && transcription is not null;
@@ -33,6 +35,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
     public VoiceLanguage Language { get; set; } = VoiceLanguage.English;
     public string InputName { get; private set; } = "Windows default microphone";
     public string Message { get; private set; } = "Ready to record.";
+    public string RawTranscript { get; private set; } = "";
     public string TranscriptionDiagnostic { get; private set; } = "";
     public bool HasTranscriptionDiagnostic => TranscriptionDiagnostic.Length > 0;
     public string Elapsed => (_recording?.Clock.Elapsed ?? _duration).ToString(@"mm\:ss");
@@ -73,6 +76,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
         _recording = recording;
         _duration = TimeSpan.Zero;
         _transcript = "";
+        RawTranscript = "";
         TranscriptionDiagnostic = "";
         State = VoiceState.Starting;
         Message = "Opening the microphone…";
@@ -144,6 +148,9 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
             Notify();
         }
 
+        if (transcribeOnStop && !recording.Discard && recording.StopRequested)
+            await TranscribeAsync(recording.StoppedAt);
+
         void Started(string name)
         {
             if (!ReferenceEquals(_recording, recording) || cancellation.IsCancellationRequested) return;
@@ -155,24 +162,25 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
         }
     }
 
-    public async Task TranscribeAsync()
+    public Task TranscribeAsync() => TranscribeAsync(Stopwatch.GetTimestamp());
+
+    private async Task TranscribeAsync(long started)
     {
         if (!CanTranscribe || _clip is not { } clip || transcription is null) return;
         _clip = null;
         using (clip)
         {
             var language = Language;
-            var started = Stopwatch.GetTimestamp();
             await ProcessAsync("Transcribing…", VoiceState.Error, async stop =>
             {
                 var result = await transcription.TranscribeAsync(clip, language, stop);
                 stop.ThrowIfCancellationRequested();
-                _transcript = result.Text;
+                RawTranscript = _transcript = result.Text;
                 var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 var providerTime = result.ProviderLatencyMs is int ms ? $" · Provider {ms} ms" : "";
                 var charged = result.Charged ? "true" : "false";
                 Message = "Transcript ready. Review it before copying.";
-                TranscriptionDiagnostic = $"{language} · HTTP 200 · {result.Provider} · charged={charged} · {elapsed} ms{providerTime}";
+                TranscriptionDiagnostic = $"{language} · HTTP 200 · {result.Provider} · charged={charged} · End-to-end {elapsed} ms{providerTime}";
             });
         }
     }
@@ -229,6 +237,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
     public void Stop()
     {
         if (_recording is not { StopRequested: false } recording) return;
+        recording.StoppedAt = Stopwatch.GetTimestamp();
         recording.StopRequested = true;
         State = VoiceState.Stopping;
         Message = "Finishing recording…";
@@ -285,6 +294,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
         public CancellationTokenSource Cancellation { get; } = cancellation;
         public Stopwatch Clock { get; } = new();
         public bool StopRequested { get; set; }
+        public long StoppedAt { get; set; }
         public bool Discard { get; set; }
     }
 }
