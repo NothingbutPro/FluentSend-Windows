@@ -60,14 +60,10 @@ internal static class ClipboardPaste
             {
                 copy.SetData(format, files.ToArray(), false);
             }
-            else if (format == DataFormats.Locale && source.GetData(format, false) is MemoryStream { Length: 4 } locale)
+            else if (source.GetData(format, false) is MemoryStream stream)
             {
-                // Windows text editors can attach the native four-byte LCID to copied text.
-                copy.SetData(format, new MemoryStream(locale.ToArray(), writable: false), false);
-            }
-            else if (format == "PNG" && source.GetData(format, false) is MemoryStream png)
-            {
-                copy.SetData(format, new MemoryStream(png.ToArray(), writable: false), false);
+                // Preserve binary clipboard streams (LCID locale, PNG, Chromium tokens/URLs, custom binary streams)
+                copy.SetData(format, new MemoryStream(stream.ToArray(), writable: false), false);
             }
             else
             {
