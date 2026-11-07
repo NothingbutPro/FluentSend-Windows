@@ -1,141 +1,50 @@
-# Voxora Windows — Current State & Architecture Reference
+# FluentSend Windows current state
 
-**Date:** 2026-11-07  
-**Branch:** `codex/windows-next`  
-**Base Commit:** `48194d8`  
-**Platform:** Windows 11 (x64) · .NET 10 (net10.0-windows) · WPF  
-**Main Executable:** `artifacts/local-win-x64/FluentSend.exe` (brand: Voxora)
+FluentSend is a C# WPF application on .NET 10 for Windows x64. The local QA installer is version 0.1.2 and contains the application built from commit 0de7ce3 on codex/windows-next. The installer and executable expose their full source revision in Windows file properties. The dashboard also displays it in Settings.
 
----
+## Build and installation
 
-## 1. Architecture & Important Source Locations
+- [Installer source](../installer/FluentSend-Windows-Test.iss) requires a fresh self-contained x64 Release publish. See the [build commands](../README.md#build-and-check).
+- Output is artifacts/installer/FluentSend-Windows-Test-Setup.exe. The QA package is unsigned.
+- The Inno application ID remains Voxora.Windows.Test for in-place updates. Setup reuses the registered directory, replaces legacy shortcuts, and consolidates opted-in startup entries under FluentSend. The desktop shortcut is optional.
+- Quit the running app from its tray before updating. Setup checks the application mutex. It keeps existing appsettings.json and per-user DPAPI session data. The uninstaller removes the installed program, its shortcuts, and a startup command that points to that installation. The protected session remains in the user profile.
 
-The Windows application is structured into two core projects:
+## Desktop and voice workflow
 
-```
-P:\Projects\FluentSendWindows\
-├── src\
-│   ├── FluentSend.Core\                    # Platform-agnostic core library (.NET 10)
-│   │   ├── Authentication\
-│   │   │   ├── WindowsSessionClient.cs     # Backend API client: pairing, refresh-token rotation, live STT, rewrite
-│   │   │   └── WindowsCredentialStore.cs   # Windows DPAPI encryption for refresh credentials
-│   │   ├── Rewrite\                        # AI rewrite models, tone/language contracts, safety limits
-│   │   ├── Voice\                          # Voice contracts, session state machine, accuracy comparison
-│   │   │   ├── VoiceContracts.cs           # VoiceClip (16kHz 16-bit PCM mono), VoiceTranscription, VoiceLanguage
-│   │   │   ├── VoiceSession.cs             # State machine (Idle, Recording, Captured, Processing, Preview)
-│   │   │   └── VoiceAccuracy.cs            # Development transcription accuracy & critical term scoring
-│   │   └── Selection\                      # Text selection safety policies & limits
-│   │
-│   └── FluentSend.Desktop\                 # WPF Desktop client (.NET 10-windows)
-│       ├── MainWindow.xaml / .cs           # 5-page dashboard (Home, Rewrite, Voice, Pair, Development), tray icon
-│       ├── QuickRewriteWindow.xaml / .cs   # Compact floating rewrite assistant near selection
-│       ├── VoiceDictationWindow.xaml / .cs # Compact floating voice dictation pill near active caret
-│       ├── VoiceCapturePanel.xaml / .cs    # Reusable push-to-talk / tap-to-record voice control
-│       ├── VoiceAccuracyPanel.xaml / .cs   # Developer accuracy evaluation panel
-│       └── Services\
-│           ├── WindowsMicrophoneCapture.cs # WASAPI 16kHz 16-bit mono audio capture (NAudio)
-│           ├── WindowsSelectionCapture.cs  # Windows UI Automation text selection & caret detection
-│           ├── GlobalSelectionShortcut.cs  # Win32 RegisterHotKey system-wide shortcut listener
-│           ├── ClipboardPaste.cs           # Safe atomic paste with exclusion from history & clipboard restoration
-│           └── ConfigurationLoader.cs      # User settings loader (shortcuts, backend URL, mock mode)
-│
-├── tests\
-│   ├── FluentSend.Core.Tests\              # 71 xUnit unit tests (auth, DPAPI, voice session, accuracy)
-│   └── FluentSend.Desktop.SmokeTests\      # 102 WPF native integration tests (UI binding, tray, selection, dictation)
-│
-└── docs\                                   # Architecture and agent handoff documentation
-```
+- The dashboard can hide to the tray on X or minimize. Tray Quit drains active capture, transcription and the owned windows. A second launch restores the running dashboard. The dashboard clamps normal bounds to the current monitor work area and leaves native maximize behavior in place.
+- Ctrl+Shift+F9 explicitly starts a take in a verified editable field and stops it on the next press. The resting bar also has a Dictate action. Showing the resting or active bar alone does not start capture.
+- The floating bar keeps the original editor focused on open. It shows a microphone icon, PCM-derived waveform and timer while recording, a processing strip while submitting, and an editable review when a transcript arrives. A capture stops after 30 seconds or when focus leaves the editor and recording bar. Dismiss cancels pending work.
+- With default settings, Stop leaves a take ready for explicit Transcribe. The existing optional setting submits on an explicit Stop. The microphone retry button starts a fresh local capture after a capture failure. Cloud failures have no replay action.
+- Drag the grip to reposition. Settings can hide the resting bar or select free, bottom, left or right placement. Both bar states use the same saved monitor and relative position. Placement uses the monitor's usable area and accounts for DPI, size changes and unavailable monitors.
+- Copy uses the reviewed transcript. Insert revalidates the original empty caret before dispatching paste. Existing selections use Copy only. Protected or unverified fields block floating recording and insertion. Windows queues paste input, so the final focus check and key delivery are separate operations.
 
----
+## Authentication and diagnostics
 
-## 2. Completed Features
+- The desktop validates saved sessions when opening Account, resuming, and before live requests. A confirmed refresh rejection clears the protected credential and blocks live rewrite and transcription. Temporary unavailability retains the credential and reports that the connection could not be verified.
+- Dictation reuses WASAPI, the authenticated voice endpoint and its existing provider. Audio is held in memory and released after cancel or processing. Speech transcription uses the shared account and does not deduct rewrite credits.
+- The optional Request details view shows status, allowlisted error codes and response field names, timings, and build version. It omits speech content, raw audio, and credentials.
 
-### UI & Presentation (Voxora Android Match)
-- High-fidelity dark mode matching Voxora Android design tokens, gradients, typography, and corner radii.
-- Responsive display scaling across standard and high-DPI Windows displays.
-- 5-page dashboard navigation: Home, Rewrite, Voice, Account/Pairing, and Development Settings.
-- System tray background operation, minimize-to-tray, single-instance enforcement via named mutex, and optional auto-start.
+## Root causes addressed
 
-### Account Pairing & Security
-- Android QR pairing with zero-padded 6-digit confirmation code comparison.
-- DPAPI encryption (`DataProtectionScope.CurrentUser`) storing refresh credentials isolated by backend URL hash in `%LOCALAPPDATA%\FluentSend\Sessions\<SHA256>.bin`.
-- Automatic refresh token rotation via `/api/v1/auth/refresh-session` on each access token renewal.
-- Immediate local credential invalidation on revocation or expired session.
+- The old popup always used a 530-DIP tool window and hosted the dashboard voice panel, even for an unavailable editor. It also activated when opened. The floating surface now presents only the controls relevant to its state.
+- The previous resting window anchored itself to the primary work area and discarded its position. The two bar states now share a persistent monitor-aware anchor.
+- The previous installer accepted any existing Release directory and added branded shortcuts without removing the legacy direct shortcuts. The current installer explicitly receives a clean publish directory and migrates the existing installation identity, shortcuts and startup entry.
+- The prior generic transcription error combined failures from session validation and the STT response. The checked-in voice schema matched the client. The original response that produced the report was unavailable.
 
-### Global Shortcuts & Floating Assistants
-- **Quick Rewrite (`Ctrl+Shift+Space` by default, fallback `Ctrl+Shift+F2` on conflict)**:
-  - Captures selected text via UI Automation across Notepad, Chrome, Edge, and standard edit controls.
-  - Rejects protected/password fields (`IsPassword == true`).
-  - Opens floating assistant near selection without triggering automatic backend requests.
-  - Explicit Rewrite, Tone selection, Translation, Copy, and guarded in-place Replacement.
-- **Voice Dictation (`Ctrl+Shift+F9` by default)**:
-  - Invokes floating dictation pill near the active text caret.
-  - Verifies caret via UI Automation (`TextPattern` collapsed range).
-  - Degrades to `CopyOnly` when text is non-empty/selected to prevent destructive overwrite.
-  - Rejects protected password fields (`SelectionCaptureStatus.Protected`).
+## Verification
 
-### Voice Capture & Transcription (Phase 3C-4)
-- Push-to-talk / tap-to-record audio capture using WASAPI shared mode (`WindowsMicrophoneCapture`).
-- Strictly captures 16 kHz, 16-bit mono PCM audio in memory. Audio is discarded immediately on cancel or close.
-- Zero background listening: microphone is NEVER accessed unless user explicitly initiates recording.
-- Live backend speech transcription via authenticated `POST /api/v1/voice/transcribe`.
-- Cloud transcription powered by DeepInfra Whisper Large v3 Turbo (`openai/whisper-large-v3-turbo`).
-- Zero credit charge: speech-to-text transcription returns `charged: false` and does NOT consume user rewrite credits.
-- Caret text insertion with temporary exclusion from Windows Clipboard History (`CanIncludeInClipboardHistory = false`) and full restoration of pre-existing user clipboard data.
+| Scenario | Result and evidence |
+|---|---|
+| Release build | PASS. Zero warnings and errors. |
+| Core and WPF | PASS. 98 core tests and 147 WPF checks. Fixtures include protected fields, no capture on show, PCM waveform, processing cancel, failure dismissal, safe insertion, revocation and shared placement. |
+| Installer payload | PASS. The setup payload matches all 406 files in the fresh Release publish. |
+| Legacy upgrade and uninstall | PASS in isolated legacy and fresh-install fixtures. Verified mutex guard, in-place upgrade, shortcut migration, optional desktop shortcut, startup deduplication, Windows startup approval, removal of installed startup entries, and preservation of decryptable DPAPI data. |
+| Actual installed upgrade | PASS. Updated 0.1.1 to 0.1.2 in the same directory. The installed EXE and DLL matched the publish by hash. The protected credential survived unchanged. Verified Start menu and selected desktop shortcuts, uninstall registration, and a single installed process. |
+| Installed dashboard and account | PASS. The titlebar controls were accessible, X hid the dashboard, and the tester restored it from the tray. Account reported Connected and showed 15 shared credits after the take. |
+| Installed tray Quit | PASS. After the tester selected Quit, zero FluentSend processes and zero installed app windows remained. |
+| Installed dictation hotkey and response parsing | PASS in one user-assisted Notepad take with the dashboard closed. The live service response produced a transcript preview in the installed bar. The parser requires the documented no-charge flag. |
+| Live speech accuracy | FAIL for the one take. The preview added unrelated text and omitted part of the utterance. The cause was not established. The request was not repeated. |
+| Revoked session and failure handling | PASS with local fixtures. A rejected refresh prevents live rewriting and audio upload. The recording, processing and error dismissal checks passed. |
+| Physical cross-monitor or mixed-DPI drag | NOT TESTED. Monitor geometry and display-change recovery were covered with fixtures. |
 
----
-
-## 3. Automated & Physical QA Evidence
-
-| Test Suite / Scenario | Result | Details |
-|---|---|---|
-| **Core Unit Tests** (`FluentSend.Core.Tests`) | **PASS (71/71)** | Duration: 7s. Covers DPAPI encryption, credential isolation, token rotation, voice session state transitions, recording limits, audio format serialization, and accuracy evaluation. |
-| **Desktop Smoke Tests** (`FluentSend.Desktop.SmokeTests`) | **PASS (102/102)** | In-process WPF integration suite. 0 binding errors. Covers theme rendering, quick rewrite, floating dictation, clipboard restoration, and target safety. |
-| **Release Build** | **PASS** | `dotnet build FluentSend.Windows.slnx -c Release`: 0 warnings, 0 errors. Local win-x64 executable built at `artifacts/local-win-x64/FluentSend.exe`. |
-| **Physical Microphone Check** | **PASS** | Real USB microphone detected and accessed via WASAPI: `Microphone (AB13X USB Audio)`. |
-| **Real Backend Live STT Test** | **PASS (1 live call)** | Spoken audio: 3.225s WAV. Transcribed by DeepInfra Whisper in 1953 ms (3270 ms roundtrip). Transcript: `"This is a voice dictation test for Voxera."`. `charged: false`. Quota before: 25. Quota after: 25. Exactly **0** credits deducted. |
-| **DPAPI Session Persistence** | **PASS** | Session saved to `%LOCALAPPDATA%\FluentSend\Sessions\4D7A8B603B40F4DA423A58336FA0C7A582DC001F7B2127253D00865A98BCB747.bin` (linked to `device-8a15de44-2eba-4bab-a91f-de06f0742da3`). App displays `"Windows session saved"`. |
-| **Selection Fallback Guard** | **PASS (Simulated)** | Non-collapsed selection is strictly downgraded to `CopyOnly`, blocking destructive caret insertion (`CanAttemptInsertion == false`). |
-| **Password Field Guard** | **PASS (Simulated)** | Protected edit fields (`IsPassword == true`) return `Protected`, blocking capture and insertion. |
-| **Clipboard MemoryStream & Chrome Regression** | **PASS** | While Google Chrome is actively running, seeded multi-format clipboard with HTML, Unicode text, and Chromium `MemoryStream` tokens (`Chromium internal source RFH token`, `Chromium internal source URL`). Verified complete byte-for-byte restoration after both successful paste and rejected failure paths. |
-| **Security: Target Changed Guard** | **PASS (Fixture)** | Recheck detecting target control identity change after recording immediately aborts insertion (`Sent == false`, `ClipboardRestored == true`) without dispatching input. |
-| **Security: Target Closed Guard** | **PASS (Fixture)** | Recheck detecting target window closure/unavailability immediately aborts insertion (`Sent == false`, `ClipboardRestored == true`) and never redirects paste into another application. |
-| **Security: Selection & Protected Guards** | **PASS (Fixture)** | Protected password input refuses recording (`microphone.Starts == 0`). Existing non-collapsed selection forces `CopyOnly` and disables in-place insertion. |
-| **Interactive Desktop Notepad End-to-End** | **NOT TESTED (Agent Environment Limit)** | Agent operates in a headless/background console session without an active interactive console focus (`GetForegroundWindow() == 0`). Physical keyboard hotkey invocation and physical speech in an active desktop session must be executed by a user at the display. |
-
----
-
-## 4. Pending Features & Known Limitations
-
-1. **Physical Voice Dictation UI End-to-End Test on Interactive Session**:
-   - Automated in-process smoke checks pass (102 checks).
-   - Live backend transcription passes (DeepInfra Whisper, 0 credits charged).
-   - Physical Notepad caret paste requires an interactive user desktop session where Notepad owns `GetForegroundWindow()`.
-2. **Streaming / Real-Time Dictation**:
-   - Current implementation is turn-based (record take -> stop -> transcribe -> insert). Real-time streaming WebSocket transcription (e.g. Gemini Live or streaming Whisper) is not yet implemented on the Windows client.
-3. **Microsoft Word Interactive QA**:
-   - Word host `_WwG` is implemented in `IsKnownDocumentHost`, but full interactive QA with an active Office license remains untested.
-4. **Custom Personal Dictionary / Snippets**:
-   - Scaffolding exists in core contracts, but no desktop UI or persistence is wired up yet.
-5. **Code Signing & Installer**:
-   - Binaries are built as standalone Release win-x64, but no MSIX / Inno Setup installer or Authenticode code signing is configured.
-
----
-
-## 5. Backend Dependencies & Contracts
-
-- **Base URL**: `https://fluentsend-backend.onrender.com` (configured in `appsettings.json`).
-- **Pairing**: `POST /api/v1/pairing/sessions`, `GET /api/v1/pairing/sessions/{id}`.
-- **Session Refresh**: `POST /api/v1/auth/refresh-session` (rotates refresh token; returns `access_token`, `refresh_token`, `quota_remaining`).
-- **Rewrite**: `POST /api/v1/ai/rewrite` (Qwen3 235B via DeepInfra; charges 1 rewrite credit).
-- **Voice Transcription**: `POST /api/v1/voice/transcribe` (multipart/form-data upload: `audio` WAV 16kHz mono, `language`, `client_request_id`; returns `transcript`, `stt_provider`, `stt_latency_ms`, `charged: false`; charges 0 rewrite credits).
-
----
-
-## 6. Exact Next Development Milestone
-
-**Milestone: Phase 3E — Polish & Windows Packaging**
-1. **Interactive Tray Verification**: Verify manual dictation shortcut `Ctrl+Shift+F9` when triggered by a human user sitting at an active Windows session.
-2. **Auto-Update & Installer**: Package `FluentSend.exe` using an Inno Setup script or MSIX bundle with desktop shortcut and startup registration.
-3. **Voice UI Polish**: Add visual sound-wave / mic level animation to `VoiceDictationWindow` during active recording.
-4. **Accessibility & Windows Narrator Audit**: Ensure all custom XAML buttons have appropriate `AutomationProperties.Name` and high-contrast theme support.
+The local screenshots in artifacts/screenshots/installed show the installed Account and bar Settings screens. The separately named voice fixture screenshots use simulated audio and responses. Live QR re-pairing, device revocation and a charged rewrite were not repeated on the paired account.
