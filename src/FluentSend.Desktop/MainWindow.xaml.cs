@@ -52,8 +52,8 @@ public partial class MainWindow : Window
         _selectionShortcut = selectionShortcut;
         InitializeComponent();
         DataContext = model;
-        VoiceCapture.Configure(new WindowsMicrophoneCapture(), clipboard);
-        Deactivated += (_, _) => _ = VoiceCapture.CancelAndDrainAsync();
+        VoiceCapture.Configure(new WindowsMicrophoneCapture(), clipboard, session);
+        Deactivated += (_, _) => VoiceCapture.CancelRecording();
         PairingReason.Text = sessionError ?? (session switch
         {
             null => "Configure the backend URL in Settings before pairing.",
@@ -179,6 +179,7 @@ public partial class MainWindow : Window
         var rewriteService = mockMode ? _mockService : hasSession ? _session : null;
         _model.SetMode(rewriteService, mockMode);
         _quickRewrite?.Model.SetMode(rewriteService, mockMode);
+        VoiceCapture.SetLiveAvailable(hasSession && !mockMode);
         PairStart.IsEnabled = _session is not null && !hasSession && _pairing is null;
         PairCancel.IsEnabled = !_exchanging && _pairing is { IsCancellationRequested: false };
         LiveApiStatus.Text = hasSession ? "Windows session saved." : "Pair this PC to use live rewriting.";

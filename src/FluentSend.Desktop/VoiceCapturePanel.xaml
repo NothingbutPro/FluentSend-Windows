@@ -27,17 +27,29 @@
                 <Button Content="Cancel" Click="Cancel_Click" IsEnabled="{Binding CanCancel}" Margin="0,0,8,8"
                         AutomationProperties.Name="Cancel recording" />
             </WrapPanel>
-            <TextBlock Text="{Binding Message}" Style="{StaticResource SecondaryText}" Margin="0,0,0,14"
-                       AutomationProperties.LiveSetting="Assertive" />
-            <CheckBox Content="Show a sample transcript after recording" IsChecked="{Binding UseSample}"
-                      IsEnabled="{Binding CanStart}" Margin="0,0,0,6" />
-            <TextBlock Text="Sample text is fixed. Live transcription is unavailable." Style="{StaticResource SecondaryText}"
-                       Margin="0,0,0,16" />
+            <StackPanel Margin="0,0,0,14">
+                <TextBlock Text="{Binding Message}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Assertive" />
+                <TextBlock Text="{Binding TranscriptionDiagnostic}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap"
+                           Visibility="{Binding HasTranscriptionDiagnostic, Converter={StaticResource BoolVisibility}}"
+                           AutomationProperties.Name="Transcription request result" />
+            </StackPanel>
+            <TextBlock Text="Recognition language" Style="{StaticResource SecondaryText}" Margin="0,0,0,6" />
+            <WrapPanel Margin="0,0,0,16">
+                <ComboBox x:Name="LanguageChoice" SelectedItem="{Binding Language}" IsEnabled="{Binding CanStart}"
+                          Width="130" Margin="0,0,8,0" AutomationProperties.Name="Transcription language" />
+                <Button Content="Transcribe" Click="Transcribe_Click" IsEnabled="{Binding CanTranscribe}"
+                        AutomationProperties.Name="Transcribe recording" />
+            </WrapPanel>
             <TextBlock Text="Transcript preview" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6" />
-            <TextBox Text="{Binding Transcript, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" MinHeight="72"
+            <TextBox Text="{Binding Transcript, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsTranscriptReadOnly}"
+                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72"
                      Background="{StaticResource Interactive}" AutomationProperties.Name="Transcript preview" />
-            <Button Content="Copy preview" Click="Copy_Click" IsEnabled="{Binding CanCopy}" HorizontalAlignment="Left"
-                    Margin="0,12,0,0" />
+            <WrapPanel Margin="0,12,0,0">
+                <Button Content="Copy preview" Click="Copy_Click" IsEnabled="{Binding CanCopy}" Margin="0,0,8,0" />
+                <Button Content="Polish (1 shared credit)" Click="Polish_Click" IsEnabled="{Binding CanPolish}"
+                        AutomationProperties.Name="Polish transcript" />
+            </WrapPanel>
         </StackPanel>
     </Border>
 </UserControl>

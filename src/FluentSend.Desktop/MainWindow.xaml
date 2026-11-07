@@ -402,7 +402,7 @@
                 <StackPanel Margin="36,32,36,32" MaxWidth="960">
                     <TextBlock Text="VOICE &amp; SPEECH" Style="{StaticResource AccentEyebrow}" />
                     <TextBlock Text="Push to talk" FontSize="32" FontWeight="Bold" Margin="0,8,0,8" />
-                    <TextBlock Text="Record a short take with your Windows default microphone. Review the optional local sample to try the preview controls."
+                    <TextBlock Text="Record a short take, choose a language, then select Transcribe to get an editable preview."
                                Style="{StaticResource SecondaryText}" Margin="0,0,0,22" />
 
                     <desktop:VoiceCapturePanel x:Name="VoiceCapture" Margin="0,0,0,22" />
@@ -421,7 +421,7 @@
 
                             <StackPanel Margin="4,0,0,0">
                                 <TextBlock Text="• Hold to talk or choose Start while this page is active." Style="{StaticResource SecondaryText}" Margin="0,0,0,6" />
-                                <TextBlock Text="• Audio stays in memory and is discarded when the take ends." Style="{StaticResource SecondaryText}" Margin="0,0,0,6" />
+                                <TextBlock Text="• Audio stays in memory. Transcribe sends the take to Voxora for cloud speech recognition. Cancel or leave this page to discard an unsent take." Style="{StaticResource SecondaryText}" Margin="0,0,0,6" TextWrapping="Wrap" />
                                 <TextBlock Text="• Text from other applications is accessed strictly when you trigger the Quick Rewrite shortcut." Style="{StaticResource SecondaryText}" />
                             </StackPanel>
                         </StackPanel>

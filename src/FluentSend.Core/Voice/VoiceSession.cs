@@ -1,38 +1,59 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using FluentSend.Core.Authentication;
 using FluentSend.Core.Presentation;
+using FluentSend.Core.Rewrite;
 
 namespace FluentSend.Core.Voice;
 
-public enum VoiceState { Idle, Starting, Recording, Stopping, Captured, Preview, Cancelled, Error }
+public enum VoiceState { Idle, Starting, Recording, Stopping, Captured, Processing, Preview, Cancelled, Error }
 
-public sealed class VoiceSession(IMicrophoneCapture microphone, SampleTranscriptionClient sample, IClipboardService clipboard,
-    TimeSpan? recordingLimit = null) : INotifyPropertyChanged
+public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscriptionClient? transcription,
+    IClipboardService clipboard, IRewriteService? polish = null, TimeSpan? recordingLimit = null) : INotifyPropertyChanged
 {
     private readonly TimeSpan _limit = recordingLimit ?? TimeSpan.FromSeconds(VoiceClip.MaxSeconds);
     private Recording? _recording;
-    private bool _useSample;
+    private VoiceClip? _clip;
+    private CancellationTokenSource? _processing;
     private TimeSpan _duration;
+    private bool _liveAvailable;
+    private string _transcript = "";
+
     public event PropertyChangedEventHandler? PropertyChanged;
     public VoiceState State { get; private set; }
     public bool IsRecording => State == VoiceState.Recording;
-    public bool CanStart => _recording is null;
+    public bool CanStart => _recording is null && _processing is null;
     public bool CanStop => _recording is { StopRequested: false };
-    public bool CanCancel => _recording is { Discard: false };
-    public bool CanCopy => State == VoiceState.Preview && Transcript.Length > 0;
+    public bool CanCancel => _recording is { Discard: false } || _clip is not null ||
+        _processing is { IsCancellationRequested: false };
+    public bool CanTranscribe => CanStart && _clip is not null && _liveAvailable && transcription is not null;
+    public bool CanCopy => State == VoiceState.Preview && !string.IsNullOrWhiteSpace(Transcript);
+    public bool CanPolish => CanCopy && _liveAvailable && polish is not null && Transcript.Length <= RewriteLimits.LiveMaxInputLength;
+    public bool IsTranscriptReadOnly => State != VoiceState.Preview;
+    public VoiceLanguage Language { get; set; } = VoiceLanguage.English;
     public string InputName { get; private set; } = "Windows default microphone";
     public string Message { get; private set; } = "Ready to record.";
-    public string Transcript { get; private set; } = "";
+    public string TranscriptionDiagnostic { get; private set; } = "";
+    public bool HasTranscriptionDiagnostic => TranscriptionDiagnostic.Length > 0;
     public string Elapsed => (_recording?.Clock.Elapsed ?? _duration).ToString(@"mm\:ss");
-    public bool UseSample
+
+    public string Transcript
     {
-        get => _useSample;
+        get => _transcript;
         set
         {
-            if (!CanStart || _useSample == value) return;
-            _useSample = value;
+            if (IsTranscriptReadOnly || _transcript == value) return;
+            _transcript = value;
             Notify();
         }
+    }
+
+    public void SetLiveAvailable(bool available)
+    {
+        if (_liveAvailable == available) return;
+        _liveAvailable = available;
+        if (!available && _clip is not null) { Cancel(); return; }
+        Notify();
     }
 
     public void RefreshInput()
@@ -45,20 +66,22 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, SampleTranscript
     public async Task RecordAsync()
     {
         if (!CanStart) return;
+        DiscardClip();
         using var cancellation = new CancellationTokenSource(_limit);
         var recording = new Recording(cancellation);
-        var showSample = UseSample;
         var context = SynchronizationContext.Current;
         _recording = recording;
         _duration = TimeSpan.Zero;
-        Transcript = "";
+        _transcript = "";
+        TranscriptionDiagnostic = "";
         State = VoiceState.Starting;
         Message = "Opening the microphone…";
         Notify();
 
+        VoiceClip? captured = null;
         try
         {
-            using var clip = await microphone.RecordAsync(name =>
+            captured = await microphone.RecordAsync(name =>
             {
                 if (context is null || ReferenceEquals(context, SynchronizationContext.Current))
                     Started(name);
@@ -67,29 +90,31 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, SampleTranscript
             }, cancellation.Token);
             recording.Clock.Stop();
             if (recording.Discard) return;
-            if (!clip.IsValid)
+            if (captured.Pcm16Mono.Length < VoiceClip.MinimumBytes)
             {
                 State = VoiceState.Error;
-                Message = "No usable audio was captured. Hold the button a little longer and try again.";
+                Message = "Hold a little longer. A recording needs at least 0.3 seconds of audio.";
                 return;
             }
 
-            _duration = clip.Duration;
+            _duration = captured.Duration;
             var limit = recording.StopRequested ? "" : "Recording limit reached. ";
-            ISpeechTranscriptionClient preview = sample;
-            Transcript = showSample ? await preview.TranscribeAsync(clip, CancellationToken.None) : "";
-            if (recording.Discard) return;
-            State = showSample ? VoiceState.Preview : VoiceState.Captured;
-            Message = limit + (showSample ? "Sample preview ready. Review it before copying."
-                : "Recording finished and audio was discarded. Live transcription is unavailable.");
+            State = VoiceState.Captured;
+            if (_liveAvailable && transcription is not null)
+            {
+                _clip = captured;
+                captured = null;
+                Message = limit + "Recording ready. Choose Transcribe to send it to Voxora for speech recognition.";
+            }
+            else
+            {
+                Message = limit + "Audio discarded. Pair this PC and turn off local mock mode to transcribe.";
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
-            if (!recording.Discard)
-            {
-                State = VoiceState.Cancelled;
-                Message = "Recording stopped before the microphone was ready.";
-            }
+            State = VoiceState.Cancelled;
+            Message = "Recording stopped before the microphone was ready.";
         }
         catch (VoiceCaptureException error)
         {
@@ -108,10 +133,10 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, SampleTranscript
         }
         finally
         {
+            captured?.Dispose();
             if (recording.Discard)
             {
                 _duration = TimeSpan.Zero;
-                Transcript = "";
                 State = VoiceState.Cancelled;
                 Message = "Recording cancelled. Audio discarded.";
             }
@@ -130,6 +155,77 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, SampleTranscript
         }
     }
 
+    public async Task TranscribeAsync()
+    {
+        if (!CanTranscribe || _clip is not { } clip || transcription is null) return;
+        _clip = null;
+        using (clip)
+        {
+            var language = Language;
+            var started = Stopwatch.GetTimestamp();
+            await ProcessAsync("Transcribing…", VoiceState.Error, async stop =>
+            {
+                var result = await transcription.TranscribeAsync(clip, language, stop);
+                stop.ThrowIfCancellationRequested();
+                _transcript = result.Text;
+                var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                var providerTime = result.ProviderLatencyMs is int ms ? $" · Provider {ms} ms" : "";
+                var charged = result.Charged ? "true" : "false";
+                Message = "Transcript ready. Review it before copying.";
+                TranscriptionDiagnostic = $"{language} · HTTP 200 · {result.Provider} · charged={charged} · {elapsed} ms{providerTime}";
+            });
+        }
+    }
+
+    public Task PolishAsync()
+    {
+        if (!CanPolish || polish is null) return Task.CompletedTask;
+        var draft = Transcript;
+        return ProcessAsync("Polishing…", VoiceState.Preview, async stop =>
+        {
+            var result = await polish.RewriteAsync(new(draft, RewriteTone.Neutral), stop);
+            stop.ThrowIfCancellationRequested();
+            _transcript = result.Text;
+            Message = "Polished draft ready. Review before copying.";
+        });
+    }
+
+    private async Task ProcessAsync(string status, VoiceState failureState, Func<CancellationToken, Task> process)
+    {
+        using var cancellation = new CancellationTokenSource();
+        _processing = cancellation;
+        State = VoiceState.Processing;
+        Message = status;
+        Notify();
+        try
+        {
+            await process(cancellation.Token);
+            State = VoiceState.Preview;
+        }
+        catch (Exception) when (cancellation.IsCancellationRequested)
+        {
+            State = failureState == VoiceState.Preview ? VoiceState.Preview : VoiceState.Cancelled;
+            Message = failureState == VoiceState.Preview ? "Polish cancelled. Transcript kept." : "Transcription cancelled. Audio discarded.";
+        }
+        catch (WindowsApiException error)
+        {
+            State = failureState;
+            var diagnostic = error.ErrorCode is not { } code ? ""
+                : error.HttpStatus is int httpStatus ? $" · HTTP {httpStatus} · {code}" : $" · {code}";
+            Message = error.Message + diagnostic;
+        }
+        catch (Exception)
+        {
+            State = failureState;
+            Message = failureState == VoiceState.Preview ? "Could not polish the transcript." : "Could not transcribe the recording.";
+        }
+        finally
+        {
+            _processing = null;
+            Notify();
+        }
+    }
+
     public void Stop()
     {
         if (_recording is not { StopRequested: false } recording) return;
@@ -140,11 +236,29 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, SampleTranscript
         Notify();
     }
 
-    public void Cancel()
+    public void CancelRecording()
     {
         if (_recording is not { } recording) return;
         recording.Discard = true;
         Stop();
+    }
+
+    public void Cancel()
+    {
+        CancelRecording();
+        _processing?.Cancel();
+        if (_clip is null) return;
+        DiscardClip();
+        _duration = TimeSpan.Zero;
+        State = VoiceState.Cancelled;
+        Message = "Recording discarded.";
+        Notify();
+    }
+
+    private void DiscardClip()
+    {
+        _clip?.Dispose();
+        _clip = null;
     }
 
     public void UpdateElapsed() => PropertyChanged?.Invoke(this, new(nameof(Elapsed)));
@@ -155,7 +269,7 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, SampleTranscript
         try
         {
             clipboard.SetText(Transcript);
-            Message = "Sample transcript copied.";
+            Message = "Transcript copied.";
         }
         catch (Exception)
         {

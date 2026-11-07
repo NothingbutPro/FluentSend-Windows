@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Voice;
+using FluentSend.Core.Authentication;
 
 namespace FluentSend.Desktop;
 
@@ -22,11 +23,20 @@ public partial class VoiceCapturePanel : UserControl
         _timer.Tick += (_, _) => _session?.UpdateElapsed();
     }
 
-    internal void Configure(IMicrophoneCapture microphone, IClipboardService clipboard)
+    internal void Configure(IMicrophoneCapture microphone, IClipboardService clipboard, WindowsSessionClient? client)
     {
-        _session = new(microphone, new SampleTranscriptionClient(), clipboard);
+        _session = new(microphone, client, clipboard, client);
+        LanguageChoice.ItemsSource = Enum.GetValues<VoiceLanguage>();
         DataContext = _session;
         if (IsVisible) _session.RefreshInput();
+    }
+
+    internal void SetLiveAvailable(bool available) => _session?.SetLiveAvailable(available);
+
+    internal void CancelRecording()
+    {
+        _session?.CancelRecording();
+        ResetHold();
     }
 
     internal Task CancelAndDrainAsync()
@@ -49,15 +59,18 @@ public partial class VoiceCapturePanel : UserControl
         if (_pending is not null || _session is not { CanStart: true } session ||
             !IsVisible || Window.GetWindow(this)?.IsActive != true)
             return;
-        var pending = session.RecordAsync();
-        _pending = pending;
         _timer.Start();
+        try { await TrackAsync(session.RecordAsync); }
+        finally { _timer.Stop(); }
+    }
+
+    private async Task TrackAsync(Func<Task> start)
+    {
+        if (_pending is not null) return;
+        var pending = start();
+        _pending = pending;
         try { await pending; }
-        finally
-        {
-            _timer.Stop();
-            _pending = null;
-        }
+        finally { _pending = null; }
     }
 
     private void Start_Click(object sender, RoutedEventArgs e) => BeginRecording();
@@ -69,6 +82,15 @@ public partial class VoiceCapturePanel : UserControl
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => _ = CancelAndDrainAsync();
     private void Copy_Click(object sender, RoutedEventArgs e) => _session?.CopyTranscript();
+    private async void Transcribe_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is { } session) await TrackAsync(session.TranscribeAsync);
+    }
+
+    private async void Polish_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session is { } session) await TrackAsync(session.PolishAsync);
+    }
 
     private void Hold_MouseDown(object sender, MouseButtonEventArgs e)
     {

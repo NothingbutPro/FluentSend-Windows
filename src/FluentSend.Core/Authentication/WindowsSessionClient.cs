@@ -3,9 +3,11 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentSend.Core.Rewrite;
+using FluentSend.Core.Voice;
 
 namespace FluentSend.Core.Authentication;
 
@@ -26,7 +28,11 @@ public interface IRefreshCredentialStore
     void Clear();
 }
 
-public class WindowsApiException(string message) : Exception(message);
+public class WindowsApiException(string message, int? httpStatus = null, string? errorCode = null) : Exception(message)
+{
+    public int? HttpStatus { get; } = httpStatus;
+    public string? ErrorCode { get; } = errorCode;
+}
 
 public enum PairingProgress { Connecting, WaitingForApproval, ConnectionLost, Approved }
 
@@ -34,7 +40,7 @@ public sealed record BackendFailure(string Method, string EndpointPath, int? Htt
     string ErrorCode, long ElapsedMilliseconds);
 
 public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStore store, string appVersion,
-    TimeProvider? clock = null) : IRewriteService
+    TimeProvider? clock = null) : IRewriteService, ISpeechTranscriptionClient
 {
     private const string PairingPath = "/api/v1/pairing/sessions";
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
@@ -192,6 +198,56 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
         object body = isTranslate
             ? new { raw_text = request.Text, tone, save_history = false, client_request_id = Guid.NewGuid().ToString("D"), output_language = request.Language!.ToLowerInvariant(), language_mode = "translate" }
             : new { raw_text = request.Text, tone, save_history = false, client_request_id = Guid.NewGuid().ToString("D") };
+        return await WithSessionAsync(async bearer =>
+        {
+            var result = await SendAsync<RewriteResponse>(HttpMethod.Post, "/api/v1/ai/rewrite", cancellationToken,
+                body: body, bearer: bearer);
+            if (string.IsNullOrWhiteSpace(result.OutputText)) throw InvalidResponse();
+            SharedCreditsRemaining = result.QuotaRemaining ?? result.CloudRemaining;
+            StateChanged?.Invoke();
+            return new RewriteResult(result.OutputText, false);
+        }, cancellationToken);
+    }
+
+    public async Task<VoiceTranscription> TranscribeAsync(VoiceClip clip, VoiceLanguage language,
+        CancellationToken cancellationToken = default)
+    {
+        if (clip.Pcm16Mono.Length < VoiceClip.MinimumBytes)
+            throw new WindowsApiException("Record between 0.3 and 30 seconds of audio.");
+        var languageCode = language switch
+        {
+            VoiceLanguage.Auto => "auto",
+            VoiceLanguage.English => "en",
+            VoiceLanguage.Hindi => "hi",
+            VoiceLanguage.Hinglish => "hinglish",
+            _ => throw new WindowsApiException("Choose a supported transcription language.")
+        };
+        var id = Guid.NewGuid().ToString("D");
+        var wav = clip.ToWave(); // A 30-second PCM16 clip plus its header fits below 1 MB.
+        try
+        {
+            var result = await WithSessionAsync(bearer => SendAsync<TranscriptionResponse>(HttpMethod.Post,
+                "/api/v1/voice/transcribe", cancellationToken, bearer: bearer, content: CreateUpload), cancellationToken);
+            if (string.IsNullOrWhiteSpace(result.Transcript) || result.Charged is null) throw InvalidResponse();
+            var provider = result.SttProvider switch { "deepinfra" or "sarvam" or "openai" => result.SttProvider, _ => "unknown" };
+            return new(result.Transcript, provider, result.SttLatencyMs, result.Charged.Value);
+        }
+        finally { CryptographicOperations.ZeroMemory(wav); }
+
+        MultipartFormDataContent CreateUpload()
+        {
+            var upload = new MultipartFormDataContent();
+            var audio = new ByteArrayContent(wav);
+            audio.Headers.ContentType = new("audio/wav");
+            upload.Add(audio, "audio", "mic.wav");
+            upload.Add(new StringContent(languageCode), "language");
+            upload.Add(new StringContent(id), "client_request_id");
+            return upload;
+        }
+    }
+
+    private async Task<T> WithSessionAsync<T>(Func<string?, Task<T>> send, CancellationToken cancellationToken)
+    {
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -201,11 +257,9 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
             if (_accessToken is null || _accessExpiresAt <= _clock.GetUtcNow().AddSeconds(30))
                 await RefreshAsync();
             cancellationToken.ThrowIfCancellationRequested();
-            RewriteResponse result;
             try
             {
-                result = await SendAsync<RewriteResponse>(HttpMethod.Post, "/api/v1/ai/rewrite", cancellationToken,
-                    body: body, bearer: _accessToken);
+                return await send(_accessToken);
             }
             catch (ApiFailure error) when (error.Status == HttpStatusCode.Unauthorized)
             {
@@ -213,13 +267,8 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
                 cancellationToken.ThrowIfCancellationRequested();
                 await RefreshAsync();
                 cancellationToken.ThrowIfCancellationRequested();
-                result = await SendAsync<RewriteResponse>(HttpMethod.Post, "/api/v1/ai/rewrite", cancellationToken,
-                    body: body, bearer: _accessToken);
+                return await send(_accessToken);
             }
-            if (string.IsNullOrWhiteSpace(result.OutputText)) throw InvalidResponse();
-            SharedCreditsRemaining = result.QuotaRemaining ?? result.CloudRemaining;
-            StateChanged?.Invoke();
-            return new(result.OutputText, false);
         }
         catch (ApiFailure error) when (error.IsQuotaExceeded)
         {
@@ -273,14 +322,15 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
     }
 
     private async Task<T> SendAsync<T>(HttpMethod method, string path, CancellationToken cancellationToken,
-        object? body = null, string? pairingSecret = null, string? bearer = null, HttpStatusCode expectedStatus = HttpStatusCode.OK)
+        object? body = null, string? pairingSecret = null, string? bearer = null, HttpStatusCode expectedStatus = HttpStatusCode.OK,
+        Func<HttpContent>? content = null)
     {
         var started = Stopwatch.GetTimestamp();
         HttpStatusCode? status = null;
         try
         {
             using var request = new HttpRequestMessage(method, path);
-            if (body is not null) request.Content = JsonContent.Create(body);
+            request.Content = content?.Invoke() ?? (body is null ? null : JsonContent.Create(body));
             if (pairingSecret is not null) request.Headers.Add("X-Pairing-Secret", pairingSecret);
             if (bearer is not null) request.Headers.Authorization = new("Bearer", bearer);
             using var response = await http.SendAsync(request, cancellationToken);
@@ -343,7 +393,11 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
         {
             "pairing_not_found" or "not_found" or "pairing_not_approved" or "pairing_already_redeemed"
                 or "pairing_expired" or "invalid_refresh_session" or "invalid_auth_token" or "quota_exceeded"
-                or "rate_limit_exceeded" or "unsupported_platform" => detail.Error,
+                or "rate_limit_exceeded" or "unsupported_platform" or "missing_auth_token"
+                or "unsupported_media_type" or "audio_required" or "unsupported_audio_format" or "invalid_audio"
+                or "empty_audio" or "audio_too_short" or "audio_too_long" or "audio_too_large"
+                or "unsupported_language" or "no_speech_detected" or "audio_rejected" or "rate_limited"
+                or "request_in_progress" or "stt_unavailable" or "stt_timeout" => detail.Error,
             _ => response.IsSuccessStatusCode ? "unexpected_status" : "http_error"
         };
         var message = code switch
@@ -352,6 +406,15 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
             "pairing_not_found" => "This pairing session is no longer available. Start pairing again.",
             "pairing_not_approved" => "Android approval could not be confirmed. Start pairing again.",
             "pairing_already_redeemed" => "This pairing session was already used. Check linked devices on Android.",
+            "no_speech_detected" => "Didn’t catch any speech. Check your microphone and record again.",
+            "audio_rejected" or "invalid_audio" or "empty_audio" => "The backend rejected the recording. Record a new take.",
+            "audio_too_short" or "audio_too_long" => "Record between 0.3 and 30 seconds of audio.",
+            "audio_too_large" or "unsupported_audio_format" or "unsupported_media_type" or "audio_required" =>
+                "The backend could not accept this WAV upload.",
+            "unsupported_language" => "Choose a supported transcription language.",
+            "request_in_progress" => "This recording is already being processed.",
+            "stt_unavailable" => "The speech provider is unavailable. Try a new recording later.",
+            "stt_timeout" => "The speech provider timed out. Try a new recording later.",
             _ => status switch
             {
                 HttpStatusCode.Unauthorized => "The Windows session was rejected. Try again or pair this PC again.",
@@ -370,7 +433,7 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
             code == "quota_exceeded" ? detail?.QuotaRemaining : null);
     }
 
-    private static WindowsApiException PairRequired() => new("Pair this PC with your account to use live rewriting.");
+    private static WindowsApiException PairRequired() => new("Pair this PC with your account to use live features.");
     private static WindowsApiException ExpiredPairing() => new("The pairing QR expired. Start a new pairing session.");
     private static WindowsApiException PairingDeadlineReached(bool connectionLost) => connectionLost
         ? new("Connection lost. The pairing window ended before Windows could reconnect. Start pairing again.")
@@ -379,7 +442,7 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
 
     private sealed class ApiFailure(HttpStatusCode? status, string code, string message, bool isTransient = false,
         TimeSpan? retryAfter = null, int? creditsRemaining = null)
-        : WindowsApiException(message)
+        : WindowsApiException(message, (int?)status, code)
     {
         public HttpStatusCode? Status { get; } = status;
         public string Code { get; } = code;
@@ -420,6 +483,14 @@ public sealed class WindowsSessionClient(HttpClient http, IRefreshCredentialStor
         public string? OutputText { get; init; }
         public int? QuotaRemaining { get; init; }
         public int? CloudRemaining { get; init; }
+    }
+
+    private sealed class TranscriptionResponse
+    {
+        public string? Transcript { get; init; }
+        public string? SttProvider { get; init; }
+        public int? SttLatencyMs { get; init; }
+        public bool? Charged { get; init; }
     }
 
     private sealed class ErrorEnvelope

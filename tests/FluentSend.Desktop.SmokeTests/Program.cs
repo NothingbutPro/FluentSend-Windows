@@ -204,6 +204,10 @@ internal static class Program
         Check(Named<TextBox>(window, "Transcript preview").IsReadOnly &&
               Named<TextBox>(window, "Transcript preview").Text.Length == 0,
             "Voice opens with an empty, read-only transcript preview");
+        Check(Named<ComboBox>(window, "Transcription language").SelectedItem?.ToString() == "English" &&
+              !Named<Button>(window, "Transcribe recording").IsEnabled &&
+              !Named<Button>(window, "Polish transcript").IsEnabled,
+            "Voice defaults to English and requires explicit transcription and polish");
         Render(window, "14-voice-showcase.png");
 
         // Verify Background & Startup settings controls

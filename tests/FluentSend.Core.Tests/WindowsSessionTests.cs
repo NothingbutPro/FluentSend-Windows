@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using FluentSend.Core.Authentication;
 using FluentSend.Core.Rewrite;
+using FluentSend.Core.Voice;
 using Xunit;
 
 namespace FluentSend.Core.Tests;
@@ -13,6 +14,63 @@ public sealed class WindowsSessionTests
     private const string QrPayload = "voxora://pair?v=1&pid=" + PairingId + "&code=pa_scan";
     private const string Secret = "ps_windows_only";
     private const string DeviceId = "win-00000000000000000000000000000001";
+
+    [Fact]
+    public async Task Voice_upload_uses_authenticated_wav_and_does_not_change_shared_credits()
+    {
+        var calls = 0;
+        using var http = CreateHttp(async (request, stop) =>
+        {
+            if (++calls == 1) return Tokens("access", "rotated");
+            Assert.Equal("/api/v1/voice/transcribe", request.RequestUri!.AbsolutePath);
+            Assert.Equal("Bearer access", request.Headers.Authorization!.ToString());
+            var parts = Assert.IsType<MultipartFormDataContent>(request.Content)
+                .ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
+            Assert.Equal(3, parts.Count);
+            Assert.Equal("hinglish", await parts["language"].ReadAsStringAsync(stop));
+            Assert.True(Guid.TryParseExact(await parts["client_request_id"].ReadAsStringAsync(stop), "D", out _));
+            var audio = parts["audio"];
+            Assert.Equal("mic.wav", audio.Headers.ContentDisposition!.FileName!.Trim('"'));
+            Assert.Equal("audio/wav", audio.Headers.ContentType!.MediaType);
+            var wav = await audio.ReadAsByteArrayAsync(stop);
+            Assert.Equal("RIFF", Encoding.ASCII.GetString(wav, 0, 4));
+            Assert.Equal("WAVE", Encoding.ASCII.GetString(wav, 8, 4));
+            Assert.Equal(16000, BitConverter.ToInt32(wav, 24));
+            Assert.Equal(1, BitConverter.ToInt16(wav, 22));
+            Assert.Equal(16, BitConverter.ToInt16(wav, 34));
+            Assert.Equal(9600, BitConverter.ToInt32(wav, 40));
+            Assert.Equal(9644, wav.Length);
+            return Json(HttpStatusCode.OK, new { transcript = "Fixture transcript", stt_provider = "deepinfra",
+                stt_latency_ms = 42, charged = false });
+        });
+        var session = new WindowsSessionClient(http, new CredentialStore { Value = new(DeviceId, "refresh") }, "1.0.0");
+        using var clip = new VoiceClip(new byte[9600], 9600);
+        var result = await session.TranscribeAsync(clip, VoiceLanguage.Hinglish);
+        Assert.Equal("Fixture transcript", result.Text);
+        Assert.Equal("deepinfra", result.Provider);
+        Assert.False(result.Charged);
+        Assert.Equal(8, session.SharedCreditsRemaining);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task Voice_provider_failure_is_sanitized_and_not_retried()
+    {
+        var calls = 0;
+        using var http = CreateHttp((_, _) => Task.FromResult(++calls == 1
+            ? Tokens("access", "rotated")
+            : Json(HttpStatusCode.ServiceUnavailable, new { detail = new { error = "stt_unavailable",
+                message = "private fixture", retryable = true } })));
+        var session = new WindowsSessionClient(http, new CredentialStore { Value = new(DeviceId, "refresh") }, "1.0.0");
+        BackendFailure? diagnostic = null;
+        session.RequestFailed += failure => diagnostic = failure;
+        using var clip = new VoiceClip(new byte[9600], 9600);
+        var error = await Assert.ThrowsAnyAsync<WindowsApiException>(() => session.TranscribeAsync(clip, VoiceLanguage.English));
+        Assert.DoesNotContain("private fixture", error.Message);
+        Assert.Equal("stt_unavailable", diagnostic?.ErrorCode);
+        Assert.Equal(503, diagnostic?.HttpStatus);
+        Assert.Equal(2, calls);
+    }
 
     [Fact]
     public async Task Unpaired_rewrite_sends_no_request()
