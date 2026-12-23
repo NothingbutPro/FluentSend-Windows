@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "target_hardware": {
+    "cpu": "4-core x64 laptop CPU (Intel/AMD)",
+    "ram_gb": [8, 16],
+    "accelerator": "CPU-only (no CUDA required)"
+  },
+  "vad": {
+    "id": "silero-vad-v5-onnx",
+    "role": "endpointing_and_silence_rejection",
+    "approx_size_mb": 2,
+    "runtime": "sherpa-onnx",
+    "license": "MIT"
+  },
+  "candidates": [
+    {
+      "id": "nemotron-3.5-asr-streaming-0.6b-560ms-int8",
+      "family": "transducer",
+      "runtime": "sherpa-onnx",
+      "streaming": true,
+      "approx_size_mb": 650,
+      "languages": ["en", "hi", "hinglish", "auto"],
+      "license": "OpenMDW-1.1",
+      "notes": "Already prototyped in codex/voxora-speech-bench (45d1b3c); benchmark peak RAM and Hinglish WER on 8 GB laptops."
+    },
+    {
+      "id": "sensevoice-small-int8",
+      "family": "ctc-multilingual",
+      "runtime": "sherpa-onnx",
+      "streaming": false,
+      "approx_size_mb": 230,
+      "languages": ["auto", "en"],
+      "license": "FunASR Model License (verify commercial terms before selection)",
+      "notes": "Fast CPU non-streaming baseline for English/multilingual comparison; check Hindi/Hinglish coverage."
+    },
+    {
+      "id": "whisper-small-int8",
+      "family": "encoder-decoder",
+      "runtime": "whisper-cpp",
+      "streaming": false,
+      "approx_size_mb": 240,
+      "languages": ["auto", "en", "hi", "hinglish"],
+      "license": "MIT",
+      "notes": "Strong Hindi/English baseline with small RAM footprint; batch only unless chunked with VAD."
+    },
+    {
+      "id": "whisper-large-v3-turbo-q5",
+      "family": "encoder-decoder",
+      "runtime": "whisper-cpp",
+      "streaming": false,
+      "approx_size_mb": 570,
+      "languages": ["auto", "en", "hi", "hinglish"],
+      "license": "MIT",
+      "notes": "High-accuracy multilingual ceiling benchmark for Hindi and code-switched Hinglish."
+    },
+    {
+      "id": "moonshine-base-int8",
+      "family": "encoder-decoder",
+      "runtime": "sherpa-onnx",
+      "streaming": false,
+      "approx_size_mb": 100,
+      "languages": ["en"],
+      "license": "MIT",
+      "notes": "Ultra-lightweight English-only speed/RAM floor reference."
+    }
+  ]
+}
