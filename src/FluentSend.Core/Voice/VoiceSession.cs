@@ -323,7 +323,18 @@ public sealed class VoiceSession(IMicrophoneCapture microphone, ISpeechTranscrip
         Notify();
     }
 
-    private void Notify() => PropertyChanged?.Invoke(this, new(null));
+    private void Notify(params string[] propertyNames)
+    {
+        var handler = PropertyChanged;
+        if (handler is null) return;
+        if (propertyNames.Length == 0)
+        {
+            handler(this, new PropertyChangedEventArgs(null));
+            return;
+        }
+        foreach (var name in propertyNames)
+            handler(this, new PropertyChangedEventArgs(name));
+    }
 
     private sealed class Recording(CancellationTokenSource cancellation)
     {

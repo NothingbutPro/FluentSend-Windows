@@ -41,7 +41,7 @@ public sealed record BackendFailure(string Method, string EndpointPath, int? Htt
     string ErrorCode, long ElapsedMilliseconds);
 
 public sealed partial class WindowsSessionClient(HttpClient http, IRefreshCredentialStore store, string appVersion,
-    TimeProvider? clock = null, string? buildVersion = null) : IRewriteService, ISpeechTranscriptionClient
+    TimeProvider? clock = null, string? buildVersion = null) : IRewriteService, ISpeechTranscriptionClient, IDisposable
 {
     private const string PairingPath = "/api/v1/pairing/sessions";
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
@@ -614,5 +614,18 @@ public sealed partial class WindowsSessionClient(HttpClient http, IRefreshCreden
     {
         public string? Error { get; init; }
         public int? QuotaRemaining { get; init; }
+    }
+
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        var lifetime = Interlocked.Exchange(ref _sessionLifetime, null);
+        try { lifetime?.Cancel(); } catch (ObjectDisposedException) { }
+        lifetime?.Dispose();
+        _gate.Dispose();
+        _operationGate.Dispose();
     }
 }

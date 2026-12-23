@@ -113,7 +113,7 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
             State = RewriteState.Error;
             Message = _service is null ? "Pair this PC with your account to use live rewriting."
                 : $"Enter between 1 and {InputLimit:N0} characters and choose a tone.";
-            Notify();
+            Notify(nameof(State), nameof(Message));
             return;
         }
         var revision = ++_revision;
@@ -123,7 +123,7 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
         OutputText = "";
         State = RewriteState.Loading;
         Message = IsMockMode ? "Rewriting locally with the mock service…" : "Rewriting with FluentSend…";
-        Notify();
+        Notify(nameof(OutputText), nameof(OutputCharacterCount), nameof(State), nameof(IsBusy), nameof(CanRewrite), nameof(CanCopy), nameof(Message));
         try
         {
             var result = await _service.RewriteAsync(request, cancellation.Token);
@@ -187,7 +187,7 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
         {
             Message = "The clipboard is busy. Your result is safe; try Copy again.";
         }
-        Notify();
+        Notify(nameof(Message));
         return copied;
     }
     private void Invalidate()
@@ -198,7 +198,10 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
         Message = _service is null ? "Pair this PC with your account to use live rewriting."
             : InputText.Length > InputLimit ? $"Your draft is over {InputLimit:N0} characters. Shorten it to rewrite."
             : "Ready when you are.";
-        Notify();
+        Notify(nameof(InputText), nameof(SelectedTone), nameof(SelectedLanguage), nameof(ToneDescription),
+            nameof(CharacterCount), nameof(OutputText), nameof(OutputCharacterCount),
+            nameof(State), nameof(IsBusy), nameof(IsMockMode), nameof(ModeLabel), nameof(ModeDescription),
+            nameof(CanRewrite), nameof(CanCopy), nameof(Message));
     }
     private void StopPending()
     {
@@ -206,5 +209,16 @@ public sealed class RewriteViewModel : INotifyPropertyChanged
         _pending?.Cancel();
         _pending = null;
     }
-    private void Notify() => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    private void Notify(params string[] propertyNames)
+    {
+        var handler = PropertyChanged;
+        if (handler is null) return;
+        if (propertyNames.Length == 0)
+        {
+            handler(this, new PropertyChangedEventArgs(null));
+            return;
+        }
+        foreach (var name in propertyNames)
+            handler(this, new PropertyChangedEventArgs(name));
+    }
 }

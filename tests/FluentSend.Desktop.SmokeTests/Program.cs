@@ -28,11 +28,14 @@ internal static class Program
 {
     private static int _checks;
     private static string _output = "";
+    private static bool _skipOsClipboard;
 
     [STAThread]
     public static int Main(string[] args)
     {
-        _output = Path.GetFullPath(args.FirstOrDefault() ?? "artifacts/screenshots");
+        _skipOsClipboard = args.Contains("--skip-os-clipboard", StringComparer.OrdinalIgnoreCase);
+        var pathArg = args.FirstOrDefault(a => !a.StartsWith("--", StringComparison.Ordinal));
+        _output = Path.GetFullPath(pathArg ?? "artifacts/screenshots");
         Directory.CreateDirectory(_output);
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.Resources.MergedDictionaries.Add(new ResourceDictionary
@@ -58,10 +61,19 @@ internal static class Program
     private static async Task RunAsync()
     {
         CheckProtectedCredentials();
+        CheckUserSettingsAndStartupApproval();
+        CheckPhase1ViewModelsAndFocus();
         await DashboardWindowBoundsChecks.RunAsync(Check);
         await FloatingVoiceBarPlacementChecks.RunAsync(Check);
-        await SelectionCaptureChecks.RunAsync();
-        Check(true, "Selection capture rejects missing or timed-out targets and redacts results");
+        if (!_skipOsClipboard)
+        {
+            await SelectionCaptureChecks.RunAsync();
+            Check(true, "Selection capture rejects missing or timed-out targets and redacts results");
+        }
+        else
+        {
+            Console.WriteLine("SKIP: OS clipboard preservation fixture (--skip-os-clipboard)");
+        }
         Check(SelectionShortcut.Parse(null)?.DisplayName == "Ctrl+Shift+F2", "The default shortcut avoids AltGr typing chords");
         Check(SelectionShortcut.Parse(" Shift + Ctrl + f8 ")?.DisplayName == "Ctrl+Shift+F8", "A custom shortcut is parsed and normalized");
         Check(SelectionShortcut.Parse("Ctrl+C") is null && SelectionShortcut.Parse("Ctrl+Alt+F12") is null,
@@ -82,7 +94,10 @@ internal static class Program
         await CheckQuickRewriteAsync();
         await CheckFloatingDictationAsync();
         await CheckAccountStatusAsync();
-        await CheckHiddenDashboardHotkeyAsync();
+        if (!_skipOsClipboard)
+            await CheckHiddenDashboardHotkeyAsync();
+        else
+            Console.WriteLine("SKIP: Hidden tray hotkey fixture (--skip-os-clipboard)");
         var bindingErrors = new BindingErrors();
         PresentationTraceSources.DataBindingSource.Listeners.Add(bindingErrors);
         PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Warning;
@@ -109,6 +124,11 @@ internal static class Program
         Check(model.InputText.Contains("updated draft", StringComparison.Ordinal), "Sample enters editable input");
         Named<ComboBox>(window, "Rewrite tone").SelectedItem = RewriteTone.Professional;
         Check(model.SelectedTone == RewriteTone.Professional, "Tone binding updates model");
+        var rewriteLanguage = Named<ComboBox>(window, "Rewrite language");
+        rewriteLanguage.SelectedItem = "Spanish";
+        Check(model.SelectedLanguage == "Spanish", "Main rewrite language selector updates model");
+        rewriteLanguage.SelectedItem = "Original";
+        Check(model.SelectedLanguage == "Original", "Main rewrite language resets to Original");
         Click(Named<Button>(window, "Rewrite text"));
         Check(model.IsBusy, "Rewrite enters loading state");
         Render(window, "02-workspace-loading.png");
@@ -212,6 +232,12 @@ internal static class Program
         Click(Named<Button>(window, "Home dashboard"));
         await Drain();
         Check(((ScrollViewer)window.FindName("HomePage")).Visibility == Visibility.Visible, "Home dashboard navigation works");
+        var homeTexts = Descendants<TextBlock>((ScrollViewer)window.FindName("HomePage")).Select(t => t.Text).ToList();
+        Check(homeTexts.Contains("Neutral") && homeTexts.Contains("Friendly") &&
+              !homeTexts.Contains("Polite") && !homeTexts.Contains("Direct"),
+            "Home tone showcase matches the real RewriteTone values");
+        Check(((Button)window.FindName("HomeQuickRewriteButton")).Content?.ToString() == "Quick Rewrite",
+            "Home shortcut label adapts when no global shortcut is registered");
         Render(window, "13-home-dashboard.png");
 
         // Verify Voice navigation and visual layout
@@ -253,6 +279,15 @@ internal static class Program
               "Pausing shortcuts updates the status display");
         pauseCheck.IsChecked = false;
         await Drain();
+
+        if (_skipOsClipboard)
+        {
+            Console.WriteLine("SKIP: Tray minimize/close & resting bar checks (requires interactive Explorer shell)");
+            Check(bindingErrors.Errors.Count == 0, "No WPF binding errors: " + string.Join(" | ", bindingErrors.Errors));
+            window.RequestQuit();
+            await Drain();
+            return;
+        }
 
         // Verify minimizing hides to tray and RestoreFromTray restores normal window
         window.WindowState = WindowState.Minimized;
@@ -319,7 +354,7 @@ internal static class Program
             var handle = new WindowInteropHelper(window).Handle;
             var status = (TextBlock)window.FindName("VoiceShortcutStatus")!;
             Check(!window.IsVisible && status.Text == "Voice shortcut active · Ctrl+Shift+F11",
-                "A dashboard launched to the tray registers its dictation shortcut while hidden");
+                $"A dashboard launched to the tray registers its dictation shortcut while hidden (visible={window.IsVisible}, status='{status.Text}')");
 
             const uint hotkeyMessage = 0x0312;
             SendMessage(handle, hotkeyMessage, GlobalSelectionShortcut.DictationHotkeyId, 0);
@@ -502,6 +537,7 @@ internal static class Program
         var model = new RewriteViewModel(null, clipboard);
         var captured = new SelectionCaptureResult(SelectionCaptureStatus.Captured, "synthetic selected passage");
         var quick = new QuickRewriteWindow(model, captured, () => { });
+        Check(quick.Icon is not DrawingImage, "Quick Rewrite uses the FluentSend icon asset instead of the legacy drawing");
         quick.Show();
         await Drain();
         var clipboardMessage = (TextBlock)quick.FindName("ClipboardMessage");
@@ -554,6 +590,69 @@ internal static class Program
         await Drain();
         Check(Named<TextBox>(empty, "Quick draft").Text.Length == 0, "Protected input opens an empty quick editor");
         await empty.CloseForShutdownAsync();
+    }
+
+    private static void CheckPhase1ViewModelsAndFocus()
+    {
+        foreach (var state in Enum.GetValues<VoiceState>())
+        {
+            var expectedPrevent = state != VoiceState.Preview;
+            Check(VoiceDictationWindow.ShouldPreventActivation(state) == expectedPrevent,
+                $"Dictation overlay activation policy for {state} is {(expectedPrevent ? "no-activate" : "activatable")}");
+        }
+
+        var shellWithShortcut = new FluentSend.Desktop.ViewModels.MainShellViewModel(
+            SelectionShortcut.Parse("Ctrl+Shift+Space"), new VoiceDesktopOptions(SelectionShortcut.Parse("Ctrl+Shift+F9"), false, false));
+        Check(shellWithShortcut.QuickRewriteButtonText() == "Quick Rewrite (Ctrl+Shift+Space)",
+            "Shell shortcut label reflects configured SelectionShortcut");
+        Check(shellWithShortcut.BackgroundCardDescription("Ctrl+Shift+F2").Contains("Ctrl+Shift+F2", StringComparison.Ordinal),
+            "Shell background card reflects active fallback shortcut");
+
+        var settingsVm = new FluentSend.Desktop.ViewModels.SettingsViewModel(
+            new BackendSettings(new Uri("https://backend.test"), null),
+            SelectionShortcut.Parse("Ctrl+Shift+Space"),
+            new VoiceDesktopOptions(SelectionShortcut.Parse("Ctrl+Shift+F9"), false, false));
+        Check(settingsVm.FormatVoiceShortcutStatus(null).Contains("Could not register", StringComparison.Ordinal),
+            "Settings reports unregistered voice shortcut clearly");
+
+        Check(FluentSend.Desktop.ViewModels.AccountViewModel.HeadingFor(WindowsSessionStatus.RePairRequired, true, true) == "Disconnected",
+            "AccountViewModel prioritizes Disconnected state over checking label");
+        Check(FluentSend.Desktop.ViewModels.AccountViewModel.CreditsLabel(42) == "Shared credits remaining at last request: 42",
+            "AccountViewModel formats shared credits consistently");
+    }
+
+    private static void CheckUserSettingsAndStartupApproval()
+    {
+        var directory = Directory.CreateTempSubdirectory("FluentSend-settings-");
+        try
+        {
+            var store = new UserSettingsStore(directory.FullName, migrateRegistry: false);
+            Check(store.Load() == UserSettings.Default, "Missing settings.json falls back to defaults");
+
+            var savedPrefs = new BackgroundPreferences(CloseToTray: false, MinimizeToTray: true, ShowRestingBar: false);
+            savedPrefs.Save(store);
+            var placement = new FloatingVoiceBarLocation(FloatingVoiceBarDock.Bottom, @"\\.\DISPLAY1", 0.25, 0.75);
+            placement.Save(store);
+
+            var reloadedPrefs = BackgroundPreferences.Load(store);
+            var reloadedPlacement = FloatingVoiceBarLocation.Load(store);
+            Check(reloadedPrefs == savedPrefs && reloadedPlacement == placement,
+                "UserSettingsStore persists background and floating bar settings atomically");
+
+            File.WriteAllText(store.FilePath, "{not valid json");
+            Check(store.Load() == UserSettings.Default, "Corrupt settings.json safely falls back to defaults");
+        }
+        finally
+        {
+            foreach (var file in directory.EnumerateFiles()) file.Delete();
+            directory.Delete();
+        }
+
+        Check(WindowsStartupService.IsApprovedFlag(null), "Missing StartupApproved bytes default to enabled");
+        Check(WindowsStartupService.IsApprovedFlag([0x02, 0x00, 0x00, 0x00]), "StartupApproved 0x02 reports enabled");
+        Check(WindowsStartupService.IsApprovedFlag([0x06, 0x00, 0x00, 0x00]), "StartupApproved 0x06 reports enabled");
+        Check(!WindowsStartupService.IsApprovedFlag([0x03, 0x00, 0x00, 0x00]), "StartupApproved 0x03 reports disabled");
+        Check(!WindowsStartupService.IsApprovedFlag([0x01, 0x00, 0x00, 0x00]), "StartupApproved 0x01 reports disabled");
     }
 
     private static void CheckProtectedCredentials()

@@ -120,7 +120,7 @@
 
                 <!-- Sidebar Footer Status -->
                 <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom" Margin="4,20,4,0">
-                    <Border Background="#101F42" BorderBrush="#21315E" BorderThickness="1"
+                    <Border Background="{StaticResource SurfaceInteractiveBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1"
                             CornerRadius="9" Padding="10,8" Margin="0,0,0,10">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -130,7 +130,7 @@
                             <TextBlock Text="Runs in background" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="14,3,0,0" />
                         </StackPanel>
                     </Border>
-                    <TextBlock x:Name="BuildLabel" FontSize="10" Foreground="#65718D" Margin="2,0,0,0" />
+                    <TextBlock x:Name="BuildLabel" FontSize="10" Foreground="{StaticResource TextDisabledBrush}" Margin="2,0,0,0" />
                 </StackPanel>
                 <Grid />
             </DockPanel>
@@ -153,18 +153,18 @@
                             <TextBlock Text="FluentSend Dashboard" FontSize="30" FontWeight="Bold" Margin="0,6,0,6" />
                             <TextBlock Text="Speak naturally. Send perfectly." Style="{StaticResource SecondaryText}" FontSize="14" />
                         </StackPanel>
-                        <Border Grid.Column="1" VerticalAlignment="Center" Background="#1A2454"
-                                BorderBrush="#344A82" BorderThickness="1" CornerRadius="12" Padding="14,8">
+                        <Border Grid.Column="1" VerticalAlignment="Center" Background="{StaticResource PrimaryContainerBrush}"
+                                BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" CornerRadius="12" Padding="14,8">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessBrush}" Margin="0,0,8,0" />
-                                <TextBlock Text="{Binding ModeLabel}" FontSize="11.5" FontWeight="SemiBold" Foreground="#DDE2FF" />
+                                <TextBlock Text="{Binding ModeLabel}" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource OnPrimaryContainerBrush}" />
                             </StackPanel>
                         </Border>
                     </Grid>
 
                     <!-- Hero Start Card -->
                     <Border Style="{StaticResource Card}" Background="{StaticResource SurfaceElevatedBrush}"
-                            BorderBrush="#344A82" Padding="28" Margin="0,0,0,24">
+                            BorderBrush="{StaticResource BorderStrongBrush}" Padding="28" Margin="0,0,0,24">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -178,7 +178,7 @@
                                 <WrapPanel Margin="0,18,0,0">
                                     <Button Content="✦  Open Rewrite Workspace" Style="{StaticResource PrimaryButton}"
                                             Click="RewriteNav_Click" Margin="0,0,12,8" />
-                                    <Button Content="Quick Rewrite (Ctrl+Shift+F2)" Click="QuickRewrite_Click" Margin="0,0,12,8" />
+                                    <Button x:Name="HomeQuickRewriteButton" Content="Quick Rewrite" Click="QuickRewrite_Click" Margin="0,0,12,8" />
                                     <Button Content="Try a sample" Style="{StaticResource QuietButton}" Click="Sample_Click" VerticalAlignment="Center" Margin="0,0,0,8" />
                                 </WrapPanel>
                             </StackPanel>
@@ -198,7 +198,7 @@
                         <!-- Card 1: Account -->
                         <Border Grid.Column="0" Style="{StaticResource Card}" Padding="20">
                             <StackPanel>
-                                <Border Width="38" Height="38" Background="#1A2454" CornerRadius="10" HorizontalAlignment="Left" Margin="0,0,0,14">
+                                <Border Width="38" Height="38" Background="{StaticResource PrimaryContainerBrush}" CornerRadius="10" HorizontalAlignment="Left" Margin="0,0,0,14">
                                     <Viewbox Width="20" Height="20">
                                         <Path Data="M12,12 C14.2,12 16,10.2 16,8 C16,5.8 14.2,4 12,4 C9.8,4 8,5.8 8,8 C8,10.2 9.8,12 12,12 Z M4,20 C4,16 8,14 12,14 C16,14 20,16 20,20"
                                               Stroke="{StaticResource PrimaryBrush}" StrokeThickness="1.8" />
@@ -215,7 +215,7 @@
                         <!-- Card 2: Voice -->
                         <Border Grid.Column="2" Style="{StaticResource Card}" Padding="20">
                             <StackPanel>
-                                <Border Width="38" Height="38" Background="#123A5D" CornerRadius="10" HorizontalAlignment="Left" Margin="0,0,0,14">
+                                <Border Width="38" Height="38" Background="{StaticResource InfoContainerBrush}" CornerRadius="10" HorizontalAlignment="Left" Margin="0,0,0,14">
                                     <Viewbox Width="20" Height="20">
                                         <Path Data="M12,2 C10.3,2 9,3.3 9,5 V11 C9,12.7 10.3,14 12,14 C13.7,14 15,12.7 15,11 V5 C15,3.3 13.7,2 12,2 Z M5,10 C5,13.9 8.1,17 12,17 C15.9,17 19,13.9 19,10"
                                               Stroke="{StaticResource AccentCyanBrush}" StrokeThickness="1.8" />
@@ -232,14 +232,14 @@
                         <!-- Card 3: Background -->
                         <Border Grid.Column="4" Style="{StaticResource Card}" Padding="20">
                             <StackPanel>
-                                <Border Width="38" Height="38" Background="#0C3D3C" CornerRadius="10" HorizontalAlignment="Left" Margin="0,0,0,14">
+                                <Border Width="38" Height="38" Background="{StaticResource SuccessContainerBrush}" CornerRadius="10" HorizontalAlignment="Left" Margin="0,0,0,14">
                                     <Viewbox Width="20" Height="20">
                                         <Path Data="M12,2 L3,7 V12 C3,17.5 6.8,22.7 12,24 C17.2,22.7 21,17.5 21,12 V7 Z M10,16 L6,12 L7.4,10.6 L10,13.2 L16.6,6.6 L18,8 Z"
                                               Stroke="{StaticResource SuccessBrush}" StrokeThickness="1.8" />
                                     </Viewbox>
                                 </Border>
                                 <TextBlock Text="Background Operation" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,6" />
-                                <TextBlock Text="Runs quietly in the tray. Press Ctrl+Shift+F2 in any editor for instant rewrite."
+                                <TextBlock x:Name="HomeBackgroundDescription" Text="Runs quietly in the tray. Open Quick Rewrite from the sidebar or tray menu."
                                            Style="{StaticResource SecondaryText}" FontSize="12.5" Margin="0,0,0,14" />
                                 <Button Content="Configure settings →" Style="{StaticResource QuietButton}" HorizontalAlignment="Left"
                                         Click="DevelopmentNav_Click" Padding="0,4" />
@@ -247,40 +247,34 @@
                         </Border>
                     </Grid>
 
-                    <!-- Tone Presets Showcase Card -->
+                    <!-- Tone Presets Showcase Card (Aligned to RewriteTone enum) -->
                     <Border Style="{StaticResource Card}" Padding="24">
                         <StackPanel>
                             <TextBlock Text="TONES FOR EVERY OCCASION" Style="{StaticResource Eyebrow}" Margin="0,0,0,8" />
                             <TextBlock Text="Transform your intent into the perfect message" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,14" />
                             <WrapPanel>
-                                <Border Background="#101F42" BorderBrush="#21315E" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,10,10">
+                                <Border Background="{StaticResource SurfaceInteractiveBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,10,10">
+                                    <StackPanel>
+                                        <TextBlock Text="Neutral" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Clear and natural, with your voice intact." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Background="{StaticResource SurfaceInteractiveBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,10,10">
                                     <StackPanel>
                                         <TextBlock Text="Professional" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Formal and client-safe wording." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
+                                        <TextBlock Text="Polished and considered, for work that matters." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
                                     </StackPanel>
                                 </Border>
-                                <Border Background="#101F42" BorderBrush="#21315E" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,10,10">
+                                <Border Background="{StaticResource SurfaceInteractiveBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,10,10">
                                     <StackPanel>
-                                        <TextBlock Text="Casual" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Warm, friendly, and natural." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
+                                        <TextBlock Text="Friendly" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
+                                        <TextBlock Text="Warm and approachable, with a personal touch." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
                                     </StackPanel>
                                 </Border>
-                                <Border Background="#101F42" BorderBrush="#21315E" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,10,10">
-                                    <StackPanel>
-                                        <TextBlock Text="Polite" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Softens phrasing with tact." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Background="#101F42" BorderBrush="#21315E" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,10,10">
+                                <Border Background="{StaticResource SurfaceInteractiveBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,10,10">
                                     <StackPanel>
                                         <TextBlock Text="Concise" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Trimmed down to essentials." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Background="#101F42" BorderBrush="#21315E" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,10,10">
-                                    <StackPanel>
-                                        <TextBlock Text="Direct" FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}" />
-                                        <TextBlock Text="Crisp, short, straight to point." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
+                                        <TextBlock Text="Fewer words. Keep the point." FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0" />
                                     </StackPanel>
                                 </Border>
                             </WrapPanel>
@@ -295,24 +289,28 @@
                     <Grid Margin="0,0,0,24">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                         <StackPanel>
-                            <TextBlock Text="WRITE WITH INTENTION" Style="{StaticResource Eyebrow}" Foreground="#A8ABFF" />
+                            <TextBlock Text="WRITE WITH INTENTION" Style="{StaticResource Eyebrow}" Foreground="{StaticResource AccentEyebrowBrush}" />
                             <TextBlock Text="Your words, refined." FontSize="32" FontWeight="SemiBold" Margin="0,8,0,8" />
                             <TextBlock Text="Find the right tone. Keep your voice." Style="{StaticResource SecondaryText}" />
                         </StackPanel>
-                        <Border Grid.Column="1" VerticalAlignment="Top" Background="#1A2454" BorderBrush="#344A82" BorderThickness="1" CornerRadius="8" Padding="11,7" Margin="12,0,0,0">
-                            <TextBlock Text="{Binding ModeLabel}" FontSize="10" FontWeight="SemiBold" Foreground="#C3C5FF" />
+                        <Border Grid.Column="1" VerticalAlignment="Top" Background="{StaticResource PrimaryContainerBrush}" BorderBrush="{StaticResource BorderStrongBrush}" BorderThickness="1" CornerRadius="8" Padding="11,7" Margin="12,0,0,0">
+                            <TextBlock Text="{Binding ModeLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource AccentBadgeTextBrush}" />
                         </Border>
                     </Grid>
-                    <Border Background="#081D2D" BorderBrush="#153748" BorderThickness="1" CornerRadius="9" Padding="14,11" Margin="0,0,0,23">
-                        <DockPanel><Ellipse DockPanel.Dock="Left" Width="6" Height="6" Fill="{StaticResource Cyan}" Margin="0,0,10,0" /><TextBlock Text="{Binding ModeDescription}" FontSize="12" Foreground="#AFD5E6" TextWrapping="Wrap" /></DockPanel>
+                    <Border Background="{StaticResource BannerModeBackgroundBrush}" BorderBrush="{StaticResource BannerModeBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="14,11" Margin="0,0,0,23">
+                        <DockPanel><Ellipse DockPanel.Dock="Left" Width="6" Height="6" Fill="{StaticResource Cyan}" Margin="0,0,10,0" /><TextBlock Text="{Binding ModeDescription}" FontSize="12" Foreground="{StaticResource BannerModeTextBrush}" TextWrapping="Wrap" /></DockPanel>
                     </Border>
                     <Grid Margin="0,0,0,19">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="170" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <StackPanel>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="170" /><ColumnDefinition Width="16" /><ColumnDefinition Width="170" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
                             <TextBlock Text="TONE" Style="{StaticResource Eyebrow}" Margin="0,0,0,8" />
                             <ComboBox ItemsSource="{Binding Tones}" SelectedItem="{Binding SelectedTone, Mode=TwoWay}" AutomationProperties.Name="Rewrite tone" />
                         </StackPanel>
-                        <TextBlock Grid.Column="1" Text="{Binding ToneDescription}" Style="{StaticResource SecondaryText}" VerticalAlignment="Bottom" Margin="20,0,0,10" FontSize="12" />
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="LANGUAGE" Style="{StaticResource Eyebrow}" Margin="0,0,0,8" />
+                            <ComboBox ItemsSource="{Binding Languages}" SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}" AutomationProperties.Name="Rewrite language" />
+                        </StackPanel>
+                        <TextBlock Grid.Column="3" Text="{Binding ToneDescription}" Style="{StaticResource SecondaryText}" VerticalAlignment="Bottom" Margin="20,0,0,10" FontSize="12" />
                     </Grid>
                     <Grid x:Name="EditorsGrid">
                         <Grid.ColumnDefinitions><ColumnDefinition x:Name="EditorLeftColumn" Width="*" /><ColumnDefinition x:Name="EditorGapColumn" Width="18" /><ColumnDefinition x:Name="EditorRightColumn" Width="*" /></Grid.ColumnDefinitions>
@@ -323,14 +321,14 @@
                                 <Grid Margin="18,0,14,0"><TextBlock Text="Your draft" FontWeight="SemiBold" VerticalAlignment="Center" /><Button Content="Try a sample" Style="{StaticResource QuietButton}" HorizontalAlignment="Right" Click="Sample_Click" FontSize="11" AutomationProperties.Name="Load sample text" /></Grid>
                                 <Grid Grid.Row="1">
                                     <TextBox x:Name="InputBox" Text="{Binding InputText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Your draft" SpellCheck.IsEnabled="False" />
-                                    <TextBlock Text="A message, an email, a thought…&#x0a;Start with your own words." Margin="20,19" Foreground="#8494B8" FontSize="15" LineHeight="26" IsHitTestVisible="False">
+                                    <TextBlock Text="A message, an email, a thought…&#x0a;Start with your own words." Margin="20,19" Foreground="{StaticResource TextMutedBrush}" FontSize="15" LineHeight="26" IsHitTestVisible="False">
                                         <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding InputText}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
                                     </TextBlock>
                                 </Grid>
-                                <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#152545" Margin="17,0"><Grid><TextBlock Text="{Binding CharacterCount}" Foreground="{StaticResource Secondary}" FontSize="10" VerticalAlignment="Center" /><Button Content="Clear" Style="{StaticResource QuietButton}" HorizontalAlignment="Right" FontSize="11" Click="Clear_Click" AutomationProperties.Name="Clear draft" /></Grid></Border>
+                                <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{StaticResource DividerSubtleBrush}" Margin="17,0"><Grid><TextBlock Text="{Binding CharacterCount}" Foreground="{StaticResource Secondary}" FontSize="10" VerticalAlignment="Center" /><Button Content="Clear" Style="{StaticResource QuietButton}" HorizontalAlignment="Right" FontSize="11" Click="Clear_Click" AutomationProperties.Name="Clear draft" /></Grid></Border>
                             </Grid>
                         </Border>
-                        <Border x:Name="OutputCard" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0" BorderBrush="#32386B">
+                        <Border x:Name="OutputCard" Style="{StaticResource Card}" Grid.Column="2" Grid.Row="0" BorderBrush="{StaticResource OutputCardBorderBrush}">
                             <Grid>
                                 <Grid.RowDefinitions><RowDefinition Height="53" /><RowDefinition x:Name="OutputEditorRow" Height="220" /><RowDefinition Height="41" /></Grid.RowDefinitions>
                                 <Grid Margin="18,0"><TextBlock Text="Rewritten text" FontWeight="SemiBold" VerticalAlignment="Center" /></Grid>
@@ -338,16 +336,16 @@
                                     <TextBox Text="{Binding OutputText, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Rewritten text preview" />
                                     <StackPanel VerticalAlignment="Center" Margin="24" IsHitTestVisible="False">
                                         <StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding OutputText}" Value=""><Setter Property="Visibility" Value="Visible" /></DataTrigger><DataTrigger Binding="{Binding IsBusy}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style></StackPanel.Style>
-                                        <TextBlock Text="✧" FontSize="38" Foreground="#8185E8" HorizontalAlignment="Center" Margin="0,0,0,13" />
-                                        <TextBlock Text="A little polish. A lot more you." TextAlignment="Center" FontSize="13" Foreground="#B9C4DF" TextWrapping="Wrap" />
-                                        <TextBlock Text="Your rewrite will appear here." TextAlignment="Center" FontSize="11" Foreground="#8494B8" Margin="0,8,0,0" TextWrapping="Wrap" />
+                                        <TextBlock Text="✧" FontSize="38" Foreground="{StaticResource AccentGlyphBrush}" HorizontalAlignment="Center" Margin="0,0,0,13" />
+                                        <TextBlock Text="A little polish. A lot more you." TextAlignment="Center" FontSize="13" Foreground="{StaticResource TextSoftBrush}" TextWrapping="Wrap" />
+                                        <TextBlock Text="Your rewrite will appear here." TextAlignment="Center" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,8,0,0" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <StackPanel VerticalAlignment="Center" Margin="30" Visibility="{Binding IsBusy, Converter={StaticResource BoolVisibility}}">
                                         <TextBlock Text="Finding the flow…" HorizontalAlignment="Center" FontSize="15" Margin="0,0,0,14" />
-                                        <ProgressBar IsIndeterminate="True" Height="3" Width="150" Foreground="{StaticResource Primary}" Background="#152545" AutomationProperties.Name="Rewrite in progress" />
+                                        <ProgressBar IsIndeterminate="True" Height="3" Width="150" Foreground="{StaticResource Primary}" Background="{StaticResource DividerSubtleBrush}" AutomationProperties.Name="Rewrite in progress" />
                                     </StackPanel>
                                 </Grid>
-                                <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#152545" Margin="17,0"><Grid><TextBlock Text="{Binding OutputCharacterCount}" Foreground="{StaticResource Secondary}" FontSize="10" VerticalAlignment="Center" /><TextBlock Text="Review before you copy" Foreground="{StaticResource Secondary}" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" /></Grid></Border>
+                                <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{StaticResource DividerSubtleBrush}" Margin="17,0"><Grid><TextBlock Text="{Binding OutputCharacterCount}" Foreground="{StaticResource Secondary}" FontSize="10" VerticalAlignment="Center" /><TextBlock Text="Review before you copy" Foreground="{StaticResource Secondary}" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" /></Grid></Border>
                             </Grid>
                         </Border>
                     </Grid>
@@ -358,9 +356,9 @@
                         <Button Grid.Column="3" Content="Copy text" IsEnabled="{Binding CanCopy}" Click="Copy_Click" Padding="20,13" AutomationProperties.Name="Copy rewritten text" />
                     </Grid>
                     <Border CornerRadius="8" Padding="12,10" Margin="0,0,0,23">
-                        <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="#0B1529" /><Style.Triggers>
-                            <DataTrigger Binding="{Binding State}" Value="{x:Static vm:RewriteState.Success}"><Setter Property="Background" Value="#0C292D" /></DataTrigger>
-                            <DataTrigger Binding="{Binding State}" Value="{x:Static vm:RewriteState.Error}"><Setter Property="Background" Value="#301B2B" /></DataTrigger>
+                        <Border.Style><Style TargetType="Border"><Setter Property="Background" Value="{StaticResource StatusIdleBackgroundBrush}" /><Style.Triggers>
+                            <DataTrigger Binding="{Binding State}" Value="{x:Static vm:RewriteState.Success}"><Setter Property="Background" Value="{StaticResource StatusSuccessBackgroundBrush}" /></DataTrigger>
+                            <DataTrigger Binding="{Binding State}" Value="{x:Static vm:RewriteState.Error}"><Setter Property="Background" Value="{StaticResource StatusErrorBackgroundBrush}" /></DataTrigger>
                         </Style.Triggers></Style></Border.Style>
                         <TextBlock Text="{Binding Message}" TextWrapping="Wrap" FontSize="12" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="Rewrite status">
                             <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Secondary}" /><Style.Triggers>
@@ -369,7 +367,7 @@
                             </Style.Triggers></Style></TextBlock.Style>
                         </TextBlock>
                     </Border>
-                    <Border BorderBrush="#192644" BorderThickness="0,1,0,0" Padding="0,18,0,0">
+                    <Border BorderBrush="{StaticResource DividerSectionBrush}" BorderThickness="0,1,0,0" Padding="0,18,0,0">
                         <StackPanel><TextBlock Text="QUICK REWRITE" Style="{StaticResource Eyebrow}" FontSize="9" /><TextBlock Text="Use the global shortcut from an editor, or open Quick rewrite and paste a draft. See Settings for the active shortcut." Style="{StaticResource SecondaryText}" FontSize="11" Margin="0,7,0,0" /></StackPanel>
                     </Border>
                 </StackPanel>
@@ -426,7 +424,7 @@
             <!-- PAGE 4: ACCOUNT & PAIRING (Preserving All Original Elements and Automation Properties) -->
             <ScrollViewer x:Name="PairPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="34,33" MaxWidth="900">
-                    <TextBlock Text="ACCOUNT" Style="{StaticResource Eyebrow}" Foreground="#A8ABFF" />
+                    <TextBlock Text="ACCOUNT" Style="{StaticResource Eyebrow}" Foreground="{StaticResource AccentEyebrowBrush}" />
                     <TextBlock Text="One account.&#x0a;Every place you write." FontSize="34" FontWeight="SemiBold" Margin="0,12,0,13" />
                     <TextBlock Text="Link this PC to your account on your Android phone." Style="{StaticResource SecondaryText}" Margin="0,0,0,30" />
                     <Border Style="{StaticResource Card}" Padding="30">
@@ -456,7 +454,7 @@
             <!-- PAGE 5: SETTINGS & DEVELOPMENT (Preserving All Original Elements and Automation Properties) -->
             <ScrollViewer x:Name="DevelopmentPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="34,33" MaxWidth="900">
-                    <TextBlock Text="SETTINGS &amp; DIAGNOSTICS" Style="{StaticResource Eyebrow}" Foreground="#A8ABFF" />
+                    <TextBlock Text="SETTINGS &amp; DIAGNOSTICS" Style="{StaticResource Eyebrow}" Foreground="{StaticResource AccentEyebrowBrush}" />
                     <TextBlock Text="Preferences and Controls" FontSize="30" FontWeight="SemiBold" Margin="0,12,0,13" TextWrapping="Wrap" />
                     <TextBlock Text="Configure background operation, Windows startup, and development tools." Style="{StaticResource SecondaryText}" Margin="0,0,0,28" />
 
@@ -500,10 +498,10 @@
                         <StackPanel>
                             <TextBlock Text="Development backend" FontSize="19" FontWeight="SemiBold" Margin="0,0,0,8" />
                             <TextBlock Text="Pairing and authenticated rewriting" Foreground="{StaticResource Cyan}" FontSize="11" Margin="0,0,0,16" />
-                            <Border Background="#040D20" CornerRadius="8"><TextBox x:Name="BackendUrlBox" IsReadOnly="True" FontSize="13" Padding="12" AutomationProperties.Name="Configured development backend URL" /></Border>
+                            <Border Background="{StaticResource InputFieldBackgroundBrush}" CornerRadius="8"><TextBox x:Name="BackendUrlBox" IsReadOnly="True" FontSize="13" Padding="12" AutomationProperties.Name="Configured development backend URL" /></Border>
                             <TextBlock x:Name="ConfigurationMessage" Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
                             <TextBlock Text="Change DevelopmentBackendUrl in appsettings.json beside the executable, or set FLUENTSEND_DEV_BACKEND_URL, then restart. HTTPS is required except for loopback HTTP. Never put secrets in this URL." Style="{StaticResource SecondaryText}" FontSize="12" Margin="0,12,0,0" />
-                            <TextBlock x:Name="LiveApiStatus" Foreground="#B9BEFF" FontSize="12" Margin="0,18,0,0" TextWrapping="Wrap" />
+                            <TextBlock x:Name="LiveApiStatus" Foreground="{StaticResource AccentSoftBrush}" FontSize="12" Margin="0,18,0,0" TextWrapping="Wrap" />
                             <TextBlock x:Name="BuildDetails" Style="{StaticResource SecondaryText}" FontSize="11" Margin="0,8,0,0" />
                         </StackPanel>
                     </Border>

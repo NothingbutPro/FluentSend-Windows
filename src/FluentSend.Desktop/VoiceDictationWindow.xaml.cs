@@ -35,6 +35,8 @@ public partial class VoiceDictationWindow : Window
     private bool _allowInsert;
     private bool _closing;
     private bool _readyToClose;
+    private bool _isClosed;
+    private HwndSource? _hwndSource;
 
     internal VoiceDictationWindow(WindowsSelectionCapture targetCapture, SelectionCaptureResult target,
         IMicrophoneCapture microphone, ISpeechTranscriptionClient? client, IClipboardService clipboard,
@@ -74,13 +76,33 @@ public partial class VoiceDictationWindow : Window
         _session.PropertyChanged += SessionChanged;
         _session.SetLiveAvailable(liveAvailable);
         RefreshBar();
+        SourceInitialized += (_, _) =>
+        {
+            var handle = new WindowInteropHelper(this).Handle;
+            _hwndSource = HwndSource.FromHwnd(handle);
+            _hwndSource?.AddHook(PreserveEditorFocus);
+        };
         Closed += (_, _) =>
         {
+            _isClosed = true;
             _meter.Stop();
+            _meter.Tick -= UpdateMeter;
             _session.PropertyChanged -= SessionChanged;
+            if (_hwndSource is { IsDisposed: false } source)
+                source.RemoveHook(PreserveEditorFocus);
+            _hwndSource = null;
             AccuracyQa.Clear();
             _closed.TrySetResult();
         };
+    }
+
+    internal static bool ShouldPreventActivation(VoiceState state) => state != VoiceState.Preview;
+
+    private nint PreserveEditorFocus(nint window, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        if (message != 0x0021 || !ShouldPreventActivation(_session.State)) return 0; // WM_MOUSEACTIVATE
+        handled = true;
+        return 3; // MA_NOACTIVATE: keep focus on the user's editor during capture/recording/processing.
     }
 
     internal VoiceSession Session => _session;
@@ -138,11 +160,13 @@ public partial class VoiceDictationWindow : Window
 
     private void SessionChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_isClosed) return;
         if (string.IsNullOrEmpty(e.PropertyName)) RefreshBar();
     }
 
     private void RefreshBar()
     {
+        if (_isClosed) return;
         var state = _session.State;
         var opening = state is VoiceState.Starting or VoiceState.Recording;
         var preview = state == VoiceState.Preview;
@@ -205,6 +229,7 @@ public partial class VoiceDictationWindow : Window
 
     private void UpdateMeter(object? sender, EventArgs e)
     {
+        if (_isClosed || _closing) return;
         if (_originalForeground != 0 && _session.CanStop)
         {
             var foreground = GetForegroundWindow();
@@ -269,8 +294,11 @@ public partial class VoiceDictationWindow : Window
         {
             _insertion = null;
             _insertCancellation = null;
-            if (!_closing) ReviewPanel.IsEnabled = true;
-            RefreshBar();
+            if (!_closing && !_isClosed)
+            {
+                ReviewPanel.IsEnabled = true;
+                RefreshBar();
+            }
         }
     }
 

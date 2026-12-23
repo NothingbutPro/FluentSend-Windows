@@ -8,15 +8,25 @@ namespace FluentSend.Desktop.Services;
 public static class WindowsStartupService
 {
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupApprovedKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string AppValueName = "FluentSend";
     private const string LegacyAppValueName = "Voxora";
+
+    internal static bool IsApprovedFlag(byte[]? raw) => raw is not { Length: > 0 } || (raw[0] & 0x01) == 0;
 
     public static bool IsStartupEnabled()
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
-            return key?.GetValue(AppValueName) is not null || key?.GetValue(LegacyAppValueName) is not null;
+            using var runKey = Registry.CurrentUser.OpenSubKey(RunKeyPath, false);
+            var hasCurrent = runKey?.GetValue(AppValueName) is not null;
+            var hasLegacy = runKey?.GetValue(LegacyAppValueName) is not null;
+            if (!hasCurrent && !hasLegacy) return false;
+
+            using var approvedKey = Registry.CurrentUser.OpenSubKey(StartupApprovedKeyPath, false);
+            var entryName = hasCurrent ? AppValueName : LegacyAppValueName;
+            var approvedBytes = approvedKey?.GetValue(entryName) as byte[];
+            return IsApprovedFlag(approvedBytes);
         }
         catch
         {
@@ -34,6 +44,9 @@ public static class WindowsStartupService
             {
                 var exePath = Environment.ProcessPath ?? Environment.GetCommandLineArgs()[0];
                 key.SetValue(AppValueName, $"\"{exePath}\" --background");
+                using var approvedKey = Registry.CurrentUser.CreateSubKey(StartupApprovedKeyPath);
+                approvedKey.DeleteValue(AppValueName, false);
+                approvedKey.DeleteValue(LegacyAppValueName, false);
             }
             else
             {

@@ -8,9 +8,11 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using FluentSend.Core.Authentication;
 using FluentSend.Core.Configuration;
+using FluentSend.Core.Diagnostics;
 using FluentSend.Core.Presentation;
 using FluentSend.Core.Rewrite;
 using FluentSend.Desktop.Services;
+using FluentSend.Desktop.ViewModels;
 using Microsoft.Win32;
 using QRCoder;
 
@@ -28,6 +30,11 @@ public partial class MainWindow : Window
     private readonly IClipboardService _clipboard;
     private readonly SelectionShortcut? _selectionShortcut;
     private readonly VoiceDesktopOptions? _voiceOptions;
+    private readonly UserSettingsStore? _settingsStore;
+    private readonly IDiagnosticLog? _diagnostics;
+    private readonly AccountViewModel _accountVm;
+    private readonly SettingsViewModel _settingsVm;
+    private readonly MainShellViewModel _shellVm;
     private readonly WindowsMicrophoneCapture _microphone = new();
     private readonly WindowsSelectionCapture _selectionCapture = new();
     private readonly WindowsSelectionCapture _voiceTargetCapture = new();
@@ -51,14 +58,25 @@ public partial class MainWindow : Window
     private Task? _accountCheckTask;
     private bool _checkingAccount;
     private bool _quitRequested;
+    private bool _isClosed;
     private bool _inTray;
     private WindowState _lastVisibleWindowState = WindowState.Normal;
     private readonly bool _persistBackgroundPreferences;
     private BackgroundPreferences _background;
 
+    internal MainWindow(AppServices services)
+        : this(services.RewriteViewModel, services.MockOptions, services.BackendSettings, services.SessionClient,
+            services.Clipboard, services.SelectionShortcut, services.SessionError, services.VoiceOptions,
+            services.BackgroundPreferences, services.SettingsStore, services.Diagnostics,
+            services.AccountViewModel, services.SettingsViewModel, services.ShellViewModel)
+    {
+    }
+
     internal MainWindow(RewriteViewModel model, MockRewriteOptions mock, BackendSettings settings,
         WindowsSessionClient? session, IClipboardService clipboard, SelectionShortcut? selectionShortcut = null,
-        string? sessionError = null, VoiceDesktopOptions? voiceOptions = null, BackgroundPreferences? background = null)
+        string? sessionError = null, VoiceDesktopOptions? voiceOptions = null, BackgroundPreferences? background = null,
+        UserSettingsStore? settingsStore = null, IDiagnosticLog? diagnostics = null,
+        AccountViewModel? accountVm = null, SettingsViewModel? settingsVm = null, MainShellViewModel? shellVm = null)
     {
         _model = model;
         _mock = mock;
@@ -67,6 +85,11 @@ public partial class MainWindow : Window
         _clipboard = clipboard;
         _selectionShortcut = selectionShortcut;
         _voiceOptions = voiceOptions;
+        _settingsStore = settingsStore;
+        _diagnostics = diagnostics;
+        _accountVm = accountVm ?? new AccountViewModel(session, sessionError);
+        _settingsVm = settingsVm ?? new SettingsViewModel(settings, selectionShortcut, voiceOptions);
+        _shellVm = shellVm ?? new MainShellViewModel(selectionShortcut, voiceOptions);
         _persistBackgroundPreferences = background is not null;
         _voicePlacement = new(persist: _persistBackgroundPreferences);
         _background = background ?? new();
@@ -74,21 +97,18 @@ public partial class MainWindow : Window
         DashboardWindowBounds.Attach(this);
         DataContext = model;
         VoiceCapture.Configure(_microphone, clipboard, session, session, voiceOptions?.StopToTranscribe == true,
-            voiceOptions?.EnableAccuracyQa == true);
+            voiceOptions?.EnableAccuracyQa == true, canStartExternal: () => _floatingVoice is null && _voiceStartCancellation is null);
         Deactivated += (_, _) => VoiceCapture.CancelRecording();
-        PairingReason.Text = sessionError ?? (session switch
-        {
-            null => "Configure the backend URL in Settings before pairing.",
-            { HasSession: true } => "This PC is paired. Live rewrites use your account’s shared credits.",
-            _ => "Scan from the signed-in app on your primary Android device."
-        });
-        BackendUrlBox.Text = settings.DevelopmentUrl?.AbsoluteUri ?? "Not configured";
-        ConfigurationMessage.Text = settings.Error ?? "Pairing and live rewriting use this backend.";
-        if (settings.Error is not null) ConfigurationMessage.Foreground = (Brush)FindResource("Error");
-        SelectionStatus.Text = "Global shortcut unavailable. Use Quick rewrite to open a draft and paste manually.";
+        PairingReason.Text = _accountVm.InitialPairingReason;
+        BackendUrlBox.Text = _settingsVm.BackendUrlDisplay;
+        ConfigurationMessage.Text = _settingsVm.ConfigurationMessageText;
+        if (_settingsVm.HasConfigurationError) ConfigurationMessage.Foreground = (Brush)FindResource("Error");
+        SelectionStatus.Text = _settingsVm.FormatSelectionStatus(null);
+        HomeQuickRewriteButton.Content = _shellVm.QuickRewriteButtonText();
+        HomeBackgroundDescription.Text = _shellVm.BackgroundCardDescription();
 
-        BuildLabel.Text = $"FluentSend Windows {BuildInfo.Version}";
-        BuildDetails.Text = $"Build {BuildInfo.InformationalVersion}";
+        BuildLabel.Text = _shellVm.BuildLabel;
+        BuildDetails.Text = _shellVm.BuildDetails;
         StartupCheck.IsChecked = WindowsStartupService.IsStartupEnabled();
         MinimizeToTrayCheck.IsChecked = _background.MinimizeToTray;
         CloseToTrayCheck.IsChecked = _background.CloseToTray;
@@ -96,13 +116,15 @@ public partial class MainWindow : Window
         FloatingDockChoice.ItemsSource = Enum.GetValues<FloatingVoiceBarDock>();
         FloatingDockChoice.SelectedItem = _voicePlacement.Dock;
 
+        SystemEvents.PowerModeChanged += OnPowerModeChanged;
         Closed += (_, _) =>
         {
+            _isClosed = true;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             if (_session is not null)
             {
                 _session.StateChanged -= SessionStateChanged;
                 _session.RequestFailed -= ShowPairingDiagnostic;
-                SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             }
             _accountCheckCancellation.Dispose();
             _hotkey?.Dispose();
@@ -114,7 +136,6 @@ public partial class MainWindow : Window
         {
             _session.StateChanged += SessionStateChanged;
             _session.RequestFailed += ShowPairingDiagnostic;
-            SystemEvents.PowerModeChanged += OnPowerModeChanged;
         }
         UpdateSessionControls();
         SelectPage(RewritePage, RewriteNav);
@@ -155,7 +176,7 @@ public partial class MainWindow : Window
         if (!IsLoaded) return;
         _background = new(CloseToTrayCheck.IsChecked == true, MinimizeToTrayCheck.IsChecked == true,
             RestingBarCheck.IsChecked == true);
-        if (_persistBackgroundPreferences) _background.Save();
+        if (_persistBackgroundPreferences) _background.Save(_settingsStore);
         UpdateRestingBar();
     }
 
@@ -192,31 +213,10 @@ public partial class MainWindow : Window
 
     private void UpdateSelectionStatusText()
     {
-        if (_hotkey is null || _selectionShortcut is null)
-        {
-            SelectionStatus.Text = "Global shortcut unavailable. Use Quick rewrite to open a draft and paste manually.";
-            return;
-        }
-
-        if (_hotkey.IsPaused)
-        {
-            SelectionStatus.Text = $"Global shortcut paused · {_hotkey.ActiveShortcut?.DisplayName ?? _selectionShortcut.DisplayName}";
-            return;
-        }
-
-        if (_hotkey.HasCollision)
-        {
-            SelectionStatus.Text = $"Shortcut conflict on {_hotkey.RequestedShortcut.DisplayName}. Fell back to {_hotkey.ActiveShortcut?.DisplayName}.";
-            return;
-        }
-
-        if (_hotkey.IsRegistered)
-        {
-            SelectionStatus.Text = $"Shortcut active · {_hotkey.ActiveShortcut?.DisplayName}";
-            return;
-        }
-
-        SelectionStatus.Text = $"Could not register {_selectionShortcut.DisplayName}. Use Quick rewrite or configure another shortcut.";
+        SelectionStatus.Text = _settingsVm.FormatSelectionStatus(_hotkey);
+        var activeName = _hotkey?.ActiveShortcut?.DisplayName;
+        HomeQuickRewriteButton.Content = _shellVm.QuickRewriteButtonText(activeName);
+        HomeBackgroundDescription.Text = _shellVm.BackgroundCardDescription(activeName);
     }
 
     private void UpdateSessionControls()
@@ -240,44 +240,52 @@ public partial class MainWindow : Window
         PairCancel.IsEnabled = !_exchanging && _pairing is { IsCancellationRequested: false };
         AccountCheck.Visibility = hasSession ? Visibility.Visible : Visibility.Collapsed;
         AccountCheck.IsEnabled = !_checkingAccount;
-        PairingHeading.Text = _checkingAccount && !disconnected ? "Checking account…" : status switch
-        {
-            WindowsSessionStatus.Active => "Connected",
-            WindowsSessionStatus.PendingValidation => "Account status unknown",
-            WindowsSessionStatus.Unavailable => "Can’t verify connection",
-            WindowsSessionStatus.RePairRequired => "Disconnected",
-            _ => "Pair this PC"
-        };
+        PairingHeading.Text = AccountViewModel.HeadingFor(status, _checkingAccount, disconnected);
         LiveApiStatus.Text = PairingHeading.Text;
-        if (_pairing is null && status != WindowsSessionStatus.Unpaired)
-            PairingReason.Text = status switch
-            {
-                WindowsSessionStatus.Active => "This PC is connected. Live rewrites use your account’s shared credits.",
-                WindowsSessionStatus.PendingValidation => "This PC has a protected credential. Checking with the server confirms its status.",
-                WindowsSessionStatus.Unavailable => "The server could not confirm your session. Your saved session is still available. Check your connection and try again.",
-                WindowsSessionStatus.RePairRequired => "The server disconnected this PC or its session expired. Pair again to use live features.",
-                _ => PairingReason.Text
-            };
-        SharedCredits.Text = _session?.SharedCreditsRemaining is int credits
-            ? $"Shared credits remaining at last request: {credits:N0}" : "";
+        if (AccountViewModel.ReasonFor(status, _pairing is not null) is { } reason)
+            PairingReason.Text = reason;
+        SharedCredits.Text = AccountViewModel.CreditsLabel(_session?.SharedCreditsRemaining);
     }
 
     private void SessionStateChanged()
     {
+        if (_isClosed || _quitRequested) return;
         if (!Dispatcher.CheckAccess()) { _ = Dispatcher.InvokeAsync(SessionStateChanged); return; }
-        if (!_quitRequested) UpdateSessionControls();
+        if (!_isClosed && !_quitRequested) UpdateSessionControls();
     }
 
     private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.Resume) _ = Dispatcher.InvokeAsync(VerifyAccount);
+        if (_isClosed || _quitRequested) return;
+        if (e.Mode == PowerModes.Suspend)
+        {
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (_isClosed || _quitRequested) return;
+                _diagnostics?.Record(DiagnosticLevel.Info, "power", "suspend");
+                _selectionCancellation?.Cancel();
+                _voiceStartCancellation?.Cancel();
+                VoiceCapture.CancelRecording();
+                _floatingVoice?.Close();
+            });
+            return;
+        }
+        if (e.Mode == PowerModes.Resume)
+        {
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (_isClosed || _quitRequested) return;
+                _diagnostics?.Record(DiagnosticLevel.Info, "power", "resume");
+                VerifyAccount();
+            });
+        }
     }
 
     private void AccountCheck_Click(object sender, RoutedEventArgs e) => VerifyAccount();
 
     private void VerifyAccount()
     {
-        if (_quitRequested || _checkingAccount || _session?.HasSession != true) return;
+        if (_isClosed || _quitRequested || _checkingAccount || _session?.HasSession != true) return;
         _checkingAccount = true;
         UpdateSessionControls();
         _accountCheckTask = CheckAccountAsync(_session);
@@ -332,14 +340,7 @@ public partial class MainWindow : Window
 
     private void ReportPairingProgress(PairingProgress progress)
     {
-        PairingReason.Text = progress switch
-        {
-            PairingProgress.Connecting => "Connecting to backend…",
-            PairingProgress.WaitingForApproval => "Waiting for Android approval. Scan the QR and compare the confirmation codes.",
-            PairingProgress.ConnectionLost => "Connection lost. Reconnecting while this QR is valid…",
-            PairingProgress.Approved => "Approved on Android. Saving this PC’s session…",
-            _ => ""
-        };
+        PairingReason.Text = AccountViewModel.PairingProgressMessage(progress);
         if (progress == PairingProgress.Approved)
         {
             _exchanging = true;
@@ -349,11 +350,10 @@ public partial class MainWindow : Window
 
     private void ShowPairingDiagnostic(BackendFailure failure)
     {
-        if (!failure.EndpointPath.StartsWith("/api/v1/pairing/sessions", StringComparison.Ordinal)) return;
+        if (_isClosed || _quitRequested || !failure.EndpointPath.StartsWith("/api/v1/pairing/sessions", StringComparison.Ordinal)) return;
         if (!Dispatcher.CheckAccess()) { _ = Dispatcher.InvokeAsync(() => ShowPairingDiagnostic(failure)); return; }
-        if (_quitRequested) return;
-        var status = failure.HttpStatus is int code ? $"HTTP {code}" : "No HTTP response";
-        PairingDiagnostic.Text = $"Last backend error · {failure.Method} {failure.EndpointPath} · {status} · {failure.ErrorCode} · {failure.ElapsedMilliseconds} ms";
+        if (_isClosed || _quitRequested) return;
+        PairingDiagnostic.Text = AccountViewModel.FormatDiagnostic(failure);
     }
 
     private void PairCancel_Click(object sender, RoutedEventArgs e)
@@ -489,14 +489,7 @@ public partial class MainWindow : Window
     }
 
     private void UpdateVoiceShortcutStatusText()
-    {
-        var shortcut = _voiceOptions?.Shortcut;
-        VoiceShortcutStatus.Text = shortcut is null ? "Voice shortcut disabled or invalid."
-            : shortcut == _selectionShortcut ? $"Voice shortcut conflicts with Quick Rewrite · {shortcut.DisplayName}"
-            : _voiceHotkey?.IsPaused == true ? $"Voice shortcut paused · {shortcut.DisplayName}"
-            : _voiceHotkey?.IsRegistered == true ? $"Voice shortcut active · {shortcut.DisplayName}"
-            : $"Could not register the voice shortcut · {shortcut.DisplayName}. Choose a different shortcut.";
-    }
+        => VoiceShortcutStatus.Text = _settingsVm.FormatVoiceShortcutStatus(_voiceHotkey);
 
     private async void VoiceShortcutInvoked(nint foregroundWindow)
     {
@@ -626,7 +619,11 @@ public partial class MainWindow : Window
                 SelectPage(DevelopmentPage, DevelopmentNav);
             },
             onExit: RequestQuit,
-            onTogglePauseShortcuts: () => SetShortcutsPaused(_hotkey is not null ? !_hotkey.IsPaused : !(PauseShortcutsCheck.IsChecked == true)));
+            onTogglePauseShortcuts: () =>
+            {
+                var currentlyPaused = _hotkey?.IsPaused ?? _voiceHotkey?.IsPaused ?? (PauseShortcutsCheck.IsChecked == true);
+                SetShortcutsPaused(!currentlyPaused);
+            });
 
         if (_selectionShortcut is not null)
         {

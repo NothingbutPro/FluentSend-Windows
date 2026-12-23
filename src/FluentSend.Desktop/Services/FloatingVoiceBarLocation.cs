@@ -1,7 +1,5 @@
-using System.IO;
 using System.Text.Json;
 using System.Windows;
-using Microsoft.Win32;
 
 namespace FluentSend.Desktop.Services;
 
@@ -9,8 +7,6 @@ internal enum FloatingVoiceBarDock { Free, Bottom, Left, Right }
 
 internal sealed record FloatingVoiceBarLocation(FloatingVoiceBarDock Dock, string? Monitor, double X, double Y)
 {
-    private const string KeyPath = @"Software\FluentSend\Windows";
-    private const string ValueName = "FloatingVoiceBarPlacement";
     internal static FloatingVoiceBarLocation Default { get; } = new(FloatingVoiceBarDock.Free, null, 0.5, 0.5);
 
     internal Point Place(Rect workArea, Size size, double dpiScale)
@@ -68,26 +64,17 @@ internal sealed record FloatingVoiceBarLocation(FloatingVoiceBarDock Dock, strin
         }
     }
 
-    internal static FloatingVoiceBarLocation Load()
+    internal static FloatingVoiceBarLocation Load(UserSettingsStore? store = null)
     {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(KeyPath);
-            return Parse(key?.GetValue(ValueName) as string);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-        {
-            return Default;
-        }
+        var settings = (store ?? new UserSettingsStore()).Load();
+        return settings.FloatingBarPlacement ?? Default;
     }
 
-    internal void Save()
+    internal void Save(UserSettingsStore? store = null)
     {
-        try
+        (store ?? new UserSettingsStore()).Update(current => current with
         {
-            using var key = Registry.CurrentUser.CreateSubKey(KeyPath);
-            key.SetValue(ValueName, Serialize());
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+            FloatingBarPlacement = this
+        });
     }
 }

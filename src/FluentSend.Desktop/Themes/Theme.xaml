@@ -58,6 +58,26 @@
     <SolidColorBrush x:Key="InfoContainerBrush" Color="{StaticResource ColorInfoContainer}" />
     <SolidColorBrush x:Key="BrandGlowBrush" Color="#335D61FF" />
 
+    <!-- Extended Semantic Surface, Border & Text Tokens -->
+    <SolidColorBrush x:Key="InputFieldBackgroundBrush" Color="#040D20" />
+    <SolidColorBrush x:Key="BannerInfoBackgroundBrush" Color="#081428" />
+    <SolidColorBrush x:Key="BannerInfoBorderBrush" Color="#1C2E56" />
+    <SolidColorBrush x:Key="BannerModeBackgroundBrush" Color="#081D2D" />
+    <SolidColorBrush x:Key="BannerModeBorderBrush" Color="#153748" />
+    <SolidColorBrush x:Key="BannerModeTextBrush" Color="#AFD5E6" />
+    <SolidColorBrush x:Key="StatusIdleBackgroundBrush" Color="#0B1529" />
+    <SolidColorBrush x:Key="StatusSuccessBackgroundBrush" Color="#0C292D" />
+    <SolidColorBrush x:Key="StatusErrorBackgroundBrush" Color="#301B2B" />
+    <SolidColorBrush x:Key="DividerSubtleBrush" Color="#152545" />
+    <SolidColorBrush x:Key="DividerSectionBrush" Color="#192644" />
+    <SolidColorBrush x:Key="OutputCardBorderBrush" Color="#32386B" />
+    <SolidColorBrush x:Key="TextMutedBrush" Color="#8494B8" />
+    <SolidColorBrush x:Key="TextSoftBrush" Color="#B9C4DF" />
+    <SolidColorBrush x:Key="AccentGlyphBrush" Color="#8185E8" />
+    <SolidColorBrush x:Key="AccentEyebrowBrush" Color="#A8ABFF" />
+    <SolidColorBrush x:Key="AccentSoftBrush" Color="#B9BEFF" />
+    <SolidColorBrush x:Key="AccentBadgeTextBrush" Color="#C3C5FF" />
+
     <!-- Backward Compatibility Keys for Existing Bindings and Smoke Tests -->
     <SolidColorBrush x:Key="Background" Color="#040814" />
     <SolidColorBrush x:Key="Surface" Color="#071329" />

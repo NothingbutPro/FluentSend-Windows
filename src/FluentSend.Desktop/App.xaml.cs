@@ -1,12 +1,9 @@
-using System.IO;
-using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows;
-using FluentSend.Core.Authentication;
-using FluentSend.Core.Presentation;
-using FluentSend.Core.Rewrite;
+using System.Windows.Threading;
+using FluentSend.Core.Diagnostics;
 using FluentSend.Desktop.Services;
 
 namespace FluentSend.Desktop;
@@ -20,8 +17,7 @@ public partial class App : Application
     private bool _ownsInstance;
     private EventWaitHandle? _wakeEvent;
     private RegisteredWaitHandle? _wakeRegistration;
-    private HttpClient? _http;
-    private WindowsCredentialStore? _store;
+    private AppServices? _services;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -44,40 +40,12 @@ public partial class App : Application
             return;
         }
 
-        var (settings, shortcut, voice) = ConfigurationLoader.Load();
-        var demo = new MockRewriteOptions();
-        var clipboard = new WindowsClipboardService();
-        var model = new RewriteViewModel(null, clipboard);
-        WindowsSessionClient? session = null;
-        string? sessionError = null;
-        if (settings.DevelopmentUrl is Uri backend)
-        {
-            try
-            {
-                _store = new WindowsCredentialStore(backend);
-                _http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
-                {
-                    BaseAddress = backend,
-                    Timeout = TimeSpan.FromSeconds(30),
-                    MaxResponseContentBufferSize = 1024 * 1024
-                };
-                var client = new WindowsSessionClient(_http, _store, BuildInfo.Version,
-                    buildVersion: BuildInfo.InformationalVersion);
-                client.LoadSavedSession();
-                session = client;
-            }
-            catch (WindowsApiException exception)
-            {
-                sessionError = exception.Message;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                sessionError = "The protected Windows session is unavailable. Close other FluentSend windows and try again.";
-            }
-        }
+        _services = new AppServices();
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
 
-        var window = new MainWindow(model, demo, settings, session, clipboard, shortcut, sessionError, voice,
-            BackgroundPreferences.Load());
+        var window = new MainWindow(_services);
         MainWindow = window;
         SessionEnding += (_, _) => window.RequestQuit();
         _wakeRegistration = ThreadPool.RegisterWaitForSingleObject(_wakeEvent,
@@ -87,12 +55,32 @@ public partial class App : Application
         else window.Show();
     }
 
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        // Log only the exception type name; never exception messages that could contain reflected text.
+        _services?.Diagnostics.Record(DiagnosticLevel.Error, "ui", $"unhandled.{e.Exception.GetType().Name}");
+    }
+
+    private void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        var typeName = e.ExceptionObject?.GetType().Name ?? "unknown";
+        _services?.Diagnostics.Record(DiagnosticLevel.Error, "domain", $"unhandled.{typeName}");
+    }
+
+    private void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        _services?.Diagnostics.Record(DiagnosticLevel.Warning, "task", $"unobserved.{e.Exception.GetType().Name}");
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        DispatcherUnhandledException -= OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException -= OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
         _wakeRegistration?.Unregister(null);
         _wakeEvent?.Dispose();
-        _http?.Dispose();
-        _store?.Dispose();
+        _services?.Dispose();
+        _services = null;
         if (_ownsInstance) _instanceMutex?.ReleaseMutex();
         _instanceMutex?.Dispose();
         base.OnExit(e);

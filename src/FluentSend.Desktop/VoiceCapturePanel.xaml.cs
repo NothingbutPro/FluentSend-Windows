@@ -12,6 +12,7 @@ public partial class VoiceCapturePanel : UserControl
 {
     private readonly DispatcherTimer _timer;
     private VoiceSession? _session;
+    private Func<bool>? _canStartExternal;
     private Task? _pending;
     private bool _mouseHeld;
     private bool _spaceHeld;
@@ -26,9 +27,10 @@ public partial class VoiceCapturePanel : UserControl
     }
 
     internal void Configure(IMicrophoneCapture microphone, IClipboardService clipboard, ISpeechTranscriptionClient? client,
-        IRewriteService? polish, bool stopToTranscribe = false, bool accuracyQa = false)
+        IRewriteService? polish, bool stopToTranscribe = false, bool accuracyQa = false, Func<bool>? canStartExternal = null)
     {
         _session = new(microphone, client, clipboard, polish, transcribeOnStop: stopToTranscribe);
+        _canStartExternal = canStartExternal;
         _accuracyEnabled = accuracyQa;
         if (_accuracyEnabled) _session.PropertyChanged += (_, _) => UpdateAccuracy();
         LanguageChoice.ItemsSource = Enum.GetValues<VoiceLanguage>();
@@ -82,6 +84,7 @@ public partial class VoiceCapturePanel : UserControl
     internal async Task BeginRecordingAsync()
     {
         if (_pending is not null || _session is not { CanStart: true } session ||
+            (_canStartExternal is not null && !_canStartExternal()) ||
             !IsVisible || Window.GetWindow(this)?.IsActive != true)
             return;
         _timer.Start();
