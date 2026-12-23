@@ -20,6 +20,7 @@ internal sealed class AppServices : IDisposable
     public VoiceDesktopOptions VoiceOptions { get; }
     public UserSettingsStore SettingsStore { get; }
     public DiagnosticLogger Diagnostics { get; }
+    public SpeechWorkerClient LocalSpeechEngine { get; }
     public MockRewriteOptions MockOptions { get; }
     public WindowsClipboardService Clipboard { get; }
     public RewriteViewModel RewriteViewModel { get; }
@@ -33,6 +34,7 @@ internal sealed class AppServices : IDisposable
     public AppServices()
     {
         Diagnostics = Track(new DiagnosticLogger());
+        LocalSpeechEngine = Track(new SpeechWorkerClient(diagnostics: Diagnostics));
         SettingsStore = new UserSettingsStore();
         (BackendSettings, SelectionShortcut, VoiceOptions) = ConfigurationLoader.Load();
         MockOptions = new MockRewriteOptions();

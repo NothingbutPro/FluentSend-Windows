@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/FluentSend.Core/FluentSend.Core.csproj" />
     <Project Path="src/FluentSend.Desktop/FluentSend.Desktop.csproj" />
+    <Project Path="src/FluentSend.SpeechWorker/FluentSend.SpeechWorker.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/FluentSend.Core.Tests/FluentSend.Core.Tests.csproj" />
